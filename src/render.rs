@@ -166,7 +166,7 @@ fn make_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buf: &
 impl Renderer {
     pub fn new(rs: &RenderState) -> Renderer {
         let device = &rs.device;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("jacare"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("arcana"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cena"),
             entries: &[

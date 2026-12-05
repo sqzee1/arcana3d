@@ -1,5 +1,5 @@
 [package]
-name = "jacare3d"
+name = "arcana3d"
 version = "0.1.0"
 edition = "2021"
 description = "Editor 3D low-poly com pintura em pixel art"

@@ -244,12 +244,12 @@ impl App {
             show_help: false,
             resize_dialog: None,
             rename: None,
-            shot: std::env::var("JACARE_SHOT").ok(),
-            script: std::env::var("JACARE_SCRIPT").map(|s| s.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
+            shot: std::env::var("ARCANA_SHOT").ok(),
+            script: std::env::var("ARCANA_SCRIPT").map(|s| s.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
             frame_no: 0,
             title: String::new(),
             test_stroke: None,
-            input: std::env::var("JACARE_INPUT").map(|s| s.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+            input: std::env::var("ARCANA_INPUT").map(|s| s.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
             input_mods: egui::Modifiers::NONE,
             input_pos: Pos2::ZERO,
             shot_frame: 0,
@@ -291,7 +291,7 @@ impl App {
     }
 
     fn open(&mut self) {
-        let Some(p) = rfd::FileDialog::new().add_filter("Projeto Jacaré 3D", &["j3d"]).pick_file() else { return };
+        let Some(p) = rfd::FileDialog::new().add_filter("Projeto Arcana 3D", &["a3d"]).pick_file() else { return };
         match io::load_project(&p) {
             Ok(doc) => {
                 self.doc = doc;
@@ -307,11 +307,11 @@ impl App {
     fn save(&mut self, save_as: bool) {
         let path = match (&self.path, save_as) {
             (Some(p), false) => Some(p.clone()),
-            _ => rfd::FileDialog::new().add_filter("Projeto Jacaré 3D", &["j3d"]).set_file_name("modelo.j3d").save_file(),
+            _ => rfd::FileDialog::new().add_filter("Projeto Arcana 3D", &["a3d"]).set_file_name("modelo.a3d").save_file(),
         };
         let Some(mut p) = path else { return };
         if p.extension().is_none() {
-            p.set_extension("j3d");
+            p.set_extension("a3d");
         }
         match io::save_project(&self.doc, &p) {
             Ok(()) => {
@@ -1137,7 +1137,7 @@ impl App {
 
     // ---------------------------------------------------------------- automação de teste
 
-    /// Executa ações passadas em JACARE_SCRIPT (usado para testar por captura de tela).
+    /// Executa ações passadas em ARCANA_SCRIPT (usado para testar por captura de tela).
     fn run_script(&mut self) {
         for cmd in std::mem::take(&mut self.script) {
             let (name, arg) = cmd.split_once(':').unwrap_or((cmd.as_str(), ""));
@@ -1284,7 +1284,7 @@ fn step_label(s: f32) -> String {
 }
 
 impl eframe::App for App {
-    /// Entrada roteirizada (JACARE_INPUT), um evento por quadro — só para testes.
+    /// Entrada roteirizada (ARCANA_INPUT), um evento por quadro — só para testes.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.shot.is_none() && self.input.is_empty() {
             return;
@@ -1357,7 +1357,7 @@ impl eframe::App for App {
         self.windows(ctx);
 
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "sem título".into());
-        let title = format!("{name}{} — Jacaré 3D", if self.modified { " •" } else { "" });
+        let title = format!("{name}{} — Arcana 3D", if self.modified { " •" } else { "" });
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;

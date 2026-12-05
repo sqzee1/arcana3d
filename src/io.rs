@@ -25,7 +25,7 @@ struct ProjectFile {
 pub fn save_project(doc: &Document, path: &Path) -> Result<(), String> {
     let png = doc.tex.to_png()?;
     let file = ProjectFile {
-        format: "jacare3d".into(),
+        format: "arcana3d".into(),
         version: 1,
         ppu: doc.ppu,
         palette: doc.palette.clone(),
@@ -65,7 +65,7 @@ pub fn export_obj(doc: &Document, path: &Path) -> Result<(), String> {
     let mtl_name = format!("{stem}.mtl");
     let (tw, th) = (doc.tex.w as f32, doc.tex.h as f32);
     let mut s = String::new();
-    s.push_str(&format!("# Jacaré 3D\nmtllib {mtl_name}\n"));
+    s.push_str(&format!("# Arcana 3D\nmtllib {mtl_name}\n"));
     let (mut vo, mut to, mut no) = (1usize, 1usize, 1usize);
     for o in doc.objects.iter().filter(|o| o.visible) {
         s.push_str(&format!("o {}\nusemtl material\n", o.name.replace(' ', "_")));
@@ -228,7 +228,7 @@ pub fn export_glb(doc: &Document, path: &Path) -> Result<(), String> {
         bin.push(0);
     }
     let gltf = json!({
-        "asset": {"version": "2.0", "generator": "Jacare 3D"},
+        "asset": {"version": "2.0", "generator": "Arcana 3D"},
         "scene": 0,
         "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}],
         "nodes": nodes,

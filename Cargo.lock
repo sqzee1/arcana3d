@@ -93,6 +93,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "arcana3d"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytemuck",
+ "eframe",
+ "glam",
+ "image",
+ "rfd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1381,20 +1395,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "jacare3d"
-version = "0.1.0"
-dependencies = [
- "base64",
- "bytemuck",
- "eframe",
- "glam",
- "image",
- "rfd",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "jni"

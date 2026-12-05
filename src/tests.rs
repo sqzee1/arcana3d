@@ -146,12 +146,12 @@ fn uv_automatico_nao_sobrepoe() {
 
 #[test]
 fn salvar_e_exportar() {
-    let dir = std::env::temp_dir().join(format!("jacare3d-teste-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("arcana3d-teste-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut doc = Document::default();
     doc.add_object("Cubo", primitives::cube(Vec3::ONE));
     doc.add_object("Cone", primitives::cone(Vec3::ONE, 6));
-    let p = dir.join("a.j3d");
+    let p = dir.join("a.a3d");
     crate::io::save_project(&doc, &p).unwrap();
     let back = crate::io::load_project(&p).unwrap();
     assert_eq!(back.objects.len(), 2);

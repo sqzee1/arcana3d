@@ -1,4 +1,4 @@
-# Jacaré 3D
+# Arcana 3D
 
 Editor 3D low poly com pintura em pixel art, escrito em Rust (egui + wgpu).
 Modela com formas simples, junta as peças de forma limpa e pinta pixel a pixel
@@ -13,7 +13,14 @@ pedaço da textura e "carimba" quads no espaço 3D.
 cargo run --release
 ```
 
-O executável fica em `target/release/jacare3d`.
+O executável fica em `target/release/arcana3d`.
+
+Para instalar no menu de aplicativos (binário em `~/.local/bin`, ícone e
+atalho `.desktop` em `~/.local/share`):
+
+```sh
+./install.sh
+```
 
 ## O que dá para fazer
 
@@ -33,7 +40,7 @@ O executável fica em `target/release/jacare3d`.
 - **Tiles**: importe um tileset PNG (*Textura → Importar PNG*), arraste na
   textura para escolher o tile e clique no plano de trabalho para colocar quads,
   ou use *Tile na face* para aplicar o tile em faces existentes.
-- **Arquivos**: projeto `.j3d` (malha + textura), exportação para OBJ + PNG e
+- **Arquivos**: projeto `.a3d` (malha + textura), exportação para OBJ + PNG e
   glTF binário (`.glb`, com filtro nearest e recorte por alfa), importação de OBJ.
 
 ## Atalhos
@@ -58,11 +65,11 @@ Para conferir a interface sem usar o mouse, o app aceita um roteiro por
 variáveis de ambiente e salva uma captura de tela ao final:
 
 ```sh
-JACARE_SHOT=/tmp/tela.png JACARE_SCRIPT="demo,tool:b" ./target/release/jacare3d
+ARCANA_SHOT=/tmp/tela.png ARCANA_SCRIPT="demo,tool:b" ./target/release/arcana3d
 ```
 
-`JACARE_SCRIPT` roda ações no início (`demo`, `add:cube`, `mode:face`,
-`op:extrude`…) e `JACARE_INPUT` injeta eventos, um por quadro
+`ARCANA_SCRIPT` roda ações no início (`demo`, `add:cube`, `mode:face`,
+`op:extrude`…) e `ARCANA_INPUT` injeta eventos, um por quadro
 (`m:x,y` move o ponteiro, `d`/`u` aperta/solta, `k:G` tecla, `mod:ctrl`).
 
 ## Organização do código
@@ -74,7 +81,7 @@ JACARE_SHOT=/tmp/tela.png JACARE_SCRIPT="demo,tool:b" ./target/release/jacare3d
 | `src/primitives.rs` | geradores das formas básicas |
 | `src/texture.rs` | imagem do atlas, ferramentas de pintura, ocupação do atlas |
 | `src/doc.rs` | documento, UV automática, seleção e histórico |
-| `src/io.rs` | projeto `.j3d`, OBJ e glTF |
+| `src/io.rs` | projeto `.a3d`, OBJ e glTF |
 | `src/render.rs` | renderizador wgpu (fora da tela, MSAA) |
 | `src/viewport.rs` | viewport 3D: câmera, gizmos, pintura 3D, tiles |
 | `src/texedit.rs` | editor 2D da textura |
