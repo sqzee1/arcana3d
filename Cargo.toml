@@ -1,0 +1,25 @@
+[package]
+name = "jacare3d"
+version = "0.1.0"
+edition = "2021"
+description = "Editor 3D low-poly com pintura em pixel art"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+glam = { version = "0.30", features = ["serde", "bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+rfd = "0.15"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
