@@ -2,7 +2,7 @@
 
 use crate::camera::Camera;
 use crate::csg::BoolOp;
-use crate::doc::{Document, History, SelMode, Selection};
+use crate::doc::{Document, FaceLock, History, PxRect, SelMode, Selection};
 use crate::mesh::Hit;
 use crate::primitives::{self, Prim};
 use crate::render::Renderer;
@@ -55,12 +55,12 @@ impl Tool {
     }
     pub fn key(self) -> &'static str {
         match self {
-            Tool::Select => "Q",
+            Tool::Select => "C",
             Tool::Move => "G",
             Tool::Rotate => "R",
-            Tool::Scale => "S",
+            Tool::Scale => "L",
             Tool::Pencil => "B",
-            Tool::Eraser => "E",
+            Tool::Eraser => "O",
             Tool::Fill => "K",
             Tool::Picker => "I",
             Tool::TileDraw => "T",
@@ -69,9 +69,9 @@ impl Tool {
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Tool::Select => "Clique seleciona · Shift soma · arraste = caixa de seleção",
-            Tool::Move | Tool::Rotate | Tool::Scale => "Arraste as alças do gizmo · Ctrl inverte o encaixe · clique seleciona",
-            Tool::Pencil | Tool::Eraser => "Pinte direto no modelo ou na textura · Alt+clique captura a cor · [ ] muda o tamanho",
+            Tool::Select => "Clique seleciona · Shift soma · arraste = caixa de seleção · setas movem pela grade",
+            Tool::Move | Tool::Rotate | Tool::Scale => "Arraste as alças do gizmo · Ctrl inverte o encaixe · clique seleciona · setas movem pela grade",
+            Tool::Pencil | Tool::Eraser => "Pinte no modelo ou na textura · Shift+clique traça uma linha desde o último pixel · Alt+clique captura a cor · [ ] tamanho",
             Tool::Fill => "Preenche a área clicada (veja o modo do balde no painel)",
             Tool::Picker => "Clique no modelo ou na textura para capturar a cor",
             Tool::TileDraw => "Escolha o tile na textura e clique no plano · Ctrl+clique apaga · Alt+clique leva o plano à face · Z gira · V espelha",
@@ -104,9 +104,29 @@ enum Pending {
     Quit,
 }
 
+/// Último ponto pintado no modelo (início da linha reta com Shift).
+#[derive(Clone, Copy)]
+pub struct PaintMark {
+    pub pos: Vec3,
+    pub obj: usize,
+    pub face: usize,
+    pub px: (i32, i32),
+}
+
 pub enum Drag {
     None,
-    Gizmo { handle: Option<usize>, start: Pos2, pivot: Vec3, orig: Vec<(usize, u32, Vec3)>, changed: bool },
+    Gizmo {
+        handle: Option<usize>,
+        start: Pos2,
+        pivot: Vec3,
+        orig: Vec<(usize, u32, Vec3)>,
+        changed: bool,
+        /// Faces com o tamanho do pixel travado, e a textura como era antes do arrasto.
+        locks: Vec<FaceLock>,
+        live: bool,
+        tex0: std::sync::Arc<Image>,
+        allocs0: Vec<PxRect>,
+    },
     BoxSel { start: Pos2 },
     Paint { last: Pos2 },
     Tile { last: Option<[i32; 3]>, changed: bool },
@@ -162,6 +182,22 @@ pub struct App {
     pub inset_amount: f32,
     pub weld_dist: f32,
     pub join_clean: bool,
+    /// Ao esticar, a textura ganha pixels em vez de esticar os existentes.
+    pub lock_texel: bool,
+    /// Há retângulos do atlas que talvez tenham ficado sem uso.
+    pub gc_pending: bool,
+    pub recent: Vec<Rgba>,
+    ramp_base: Rgba,
+    ramp_seen: Rgba,
+    /// Espelho de pintura: eixo (0 = X, 1 = Y, 2 = Z).
+    pub symmetry: Option<usize>,
+    pub sym_origin: bool,
+    pub last_paint: Option<PaintMark>,
+    pub last_px: Option<(i32, i32)>,
+    pub fly_speed: f32,
+    /// Largura / altura do viewport 3D no último quadro.
+    pub view_aspect: f32,
+    pub rmb_orbit: bool,
     show_help: bool,
     resize_dialog: Option<(u32, u32)>,
     rename: Option<(usize, String)>,
@@ -234,13 +270,25 @@ impl App {
             tex_dirty: true,
             path: None,
             modified: false,
-            status: "Bem-vindo! Botão direito orbita, roda dá zoom. Menu Ajuda mostra os atalhos.".into(),
+            status: "Bem-vindo! WASD voa, Q/E desce/sobe, botão direito olha em volta, roda dá zoom. Menu Ajuda mostra os atalhos.".into(),
             prim_size: Vec3::ONE,
             prim_sides: 8,
             extrude_dist: 0.5,
             inset_amount: 0.25,
             weld_dist: 0.01,
             join_clean: true,
+            lock_texel: true,
+            gc_pending: false,
+            recent: Vec::new(),
+            ramp_base: [223, 62, 35, 255],
+            ramp_seen: [223, 62, 35, 255],
+            symmetry: None,
+            sym_origin: false,
+            last_paint: None,
+            last_px: None,
+            fly_speed: 6.0,
+            view_aspect: 1.0,
+            rmb_orbit: false,
             show_help: false,
             resize_dialog: None,
             rename: None,
@@ -265,6 +313,8 @@ impl App {
         self.sel.clear();
         self.primary = None;
         self.drag = Drag::None;
+        self.last_paint = None;
+        self.last_px = None;
         self.tex_dirty = true;
         self.tex_fit = true;
         self.modified = false;
@@ -362,6 +412,7 @@ impl App {
             Ok(img) if img.w <= 4096 && img.h <= 4096 => {
                 self.push_undo();
                 self.doc.tex = std::sync::Arc::new(img);
+                self.doc.allocs.clear();
                 self.tex_dirty = true;
                 self.tex_fit = true;
                 self.say(format!("Textura substituída por {} (as UVs foram mantidas)", p.display()));
@@ -411,6 +462,26 @@ impl App {
 
     // ---------------------------------------------------------------- atalhos
 
+    /// Voo estilo Roblox Studio: WASD anda, Q desce, E sobe, Shift devagar.
+    fn fly_camera(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() || self.confirm.is_some() || self.resize_dialog.is_some() || !matches!(self.drag, Drag::None) {
+            return;
+        }
+        let (fwd, right, up, slow, dt) = ctx.input(|i| {
+            if i.modifiers.command || i.modifiers.alt {
+                return (0.0, 0.0, 0.0, false, 0.0);
+            }
+            let axis = |plus: Key, minus: Key| (i.key_down(plus) as i32 - i.key_down(minus) as i32) as f32;
+            (axis(Key::W, Key::S), axis(Key::D, Key::A), axis(Key::E, Key::Q), i.modifiers.shift, i.stable_dt.min(0.05))
+        });
+        if fwd == 0.0 && right == 0.0 && up == 0.0 {
+            return;
+        }
+        let step = self.fly_speed * if slow { 0.3 } else { 1.0 } * dt;
+        self.cam.fly(fwd * step, right * step, up * step);
+        ctx.request_repaint();
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() || !matches!(self.drag, Drag::None) {
             return;
@@ -443,6 +514,20 @@ impl App {
                 self.extrude();
             } else if hit(Key::J) {
                 self.join_objects();
+            } else if hit(Key::F) {
+                self.make_face();
+            } else if hit(Key::R) {
+                self.rotate90(1);
+            } else if hit(Key::T) {
+                self.rotate90(0);
+            } else if hit(Key::M) {
+                self.optimize_selected();
+            }
+            // Como no Roblox Studio: Ctrl+1..4 = selecionar, mover, escalar, girar.
+            for (k, t) in [(Key::Num1, Tool::Select), (Key::Num2, Tool::Move), (Key::Num3, Tool::Scale), (Key::Num4, Tool::Rotate)] {
+                if hit(k) {
+                    self.set_tool(t);
+                }
             }
             return;
         }
@@ -464,8 +549,8 @@ impl App {
         if hit(Key::Escape) {
             self.sel.clear();
         }
-        if hit(Key::F) {
-            self.make_face();
+        if hit(Key::F) || hit(Key::Home) {
+            self.frame_view();
         }
         if hit(Key::M) {
             self.merge_center();
@@ -482,14 +567,17 @@ impl App {
         if hit(Key::X) {
             std::mem::swap(&mut self.color, &mut self.color2);
         }
-        if hit(Key::Home) {
-            self.frame_view();
-        }
         if hit(Key::OpenBracket) {
             self.brush = (self.brush - 1).max(1);
         }
         if hit(Key::CloseBracket) {
             self.brush = (self.brush + 1).min(16);
+        }
+        if hit(Key::Comma) {
+            self.step_shade(-1);
+        }
+        if hit(Key::Period) {
+            self.step_shade(1);
         }
         if hit(Key::Z) {
             self.tile_rot = (self.tile_rot + 1) % 4;
@@ -508,7 +596,55 @@ impl App {
             if hit(Key::Tab) {
                 self.plane_axis = (self.plane_axis + 1) % 3;
             }
+        } else if self.tool.is_transform() {
+            // Setas: empurram a seleção um passo de grade, relativo à câmera.
+            let flat = |v: Vec3| {
+                let v = Vec3::new(v.x, 0.0, v.z);
+                if v.x.abs() >= v.z.abs() {
+                    Vec3::X * v.x.signum()
+                } else {
+                    Vec3::Z * v.z.signum()
+                }
+            };
+            let right = flat(self.cam.right());
+            let fwd = Vec3::Y.cross(right);
+            for (k, d) in [
+                (Key::ArrowRight, right),
+                (Key::ArrowLeft, -right),
+                (Key::ArrowUp, fwd),
+                (Key::ArrowDown, -fwd),
+                (Key::PageUp, Vec3::Y),
+                (Key::PageDown, Vec3::NEG_Y),
+            ] {
+                if hit(k) {
+                    self.nudge(d);
+                }
+            }
         }
+    }
+
+    /// Anda um tom na rampa de sombra/luz da cor atual (teclas , e .).
+    fn step_shade(&mut self, dir: i32) {
+        if self.color != self.ramp_seen {
+            self.ramp_base = self.color;
+        }
+        let ramp = crate::color::ramp(self.ramp_base);
+        let i = ramp.iter().position(|c| *c == self.color).unwrap_or(crate::color::RAMP / 2) as i32;
+        let j = (i + dir).clamp(0, crate::color::RAMP as i32 - 1) as usize;
+        self.color = ramp[j];
+        self.ramp_seen = self.color;
+        self.say(if dir < 0 { "Tom mais escuro (sombra)" } else { "Tom mais claro (luz)" });
+    }
+
+    /// Registra a cor atual nas últimas usadas.
+    pub fn note_color(&mut self) {
+        if self.tool == Tool::Eraser {
+            return;
+        }
+        let c = self.color;
+        self.recent.retain(|x| *x != c);
+        self.recent.insert(0, c);
+        self.recent.truncate(16);
     }
 
     // ---------------------------------------------------------------- menus
@@ -573,9 +709,23 @@ impl App {
                     if menu_item(ui, "Encaixar na grade", "") {
                         self.snap_to_grid();
                     }
+                    if menu_item(ui, "Girar 90° (em pé)", "Ctrl+R") {
+                        self.rotate90(1);
+                    }
+                    if menu_item(ui, "Tombar 90°", "Ctrl+T") {
+                        self.rotate90(0);
+                    }
+                    ui.separator();
                     for (i, n) in ["Espelhar em X", "Espelhar em Y", "Espelhar em Z"].iter().enumerate() {
                         if menu_item(ui, n, "") {
                             self.mirror(i);
+                        }
+                    }
+                    ui.separator();
+                    for (i, n) in ["Duplicar espelhado em X", "Duplicar espelhado em Y", "Duplicar espelhado em Z"].iter().enumerate() {
+                        if ui.add(egui::Button::new(*n)).on_hover_text("Cria a outra metade do objeto do outro lado do plano que passa pela origem e solda as duas").clicked() {
+                            ui.close_menu();
+                            self.mirror_copy(i);
                         }
                     }
                 });
@@ -616,7 +766,7 @@ impl App {
                         self.flip_normals();
                     }
                     ui.separator();
-                    if menu_item(ui, "Criar face / ponte", "F") {
+                    if menu_item(ui, "Criar face / ponte", "Ctrl+F") {
                         self.make_face();
                     }
                     if menu_item(ui, "Mesclar vértices no centro", "M") {
@@ -632,8 +782,11 @@ impl App {
                         self.separate();
                     }
                     ui.separator();
-                    if menu_item(ui, "Unir objetos (com solda)", "Ctrl+J") {
+                    if menu_item(ui, "Unir objetos (otimizado)", "Ctrl+J") {
                         self.join_objects();
+                    }
+                    if menu_item(ui, "Otimizar malha", "Ctrl+M") {
+                        self.optimize_selected();
                     }
                     if menu_item(ui, "Soldar vértices próximos", "") {
                         self.weld();
@@ -672,11 +825,16 @@ impl App {
                     if menu_item(ui, "Espelhar UV na vertical", "") {
                         self.flip_uv(true);
                     }
+                    if menu_item(ui, "Limpar pixels fora das faces", "") {
+                        self.clear_unused_pixels();
+                    }
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label("Pixels por unidade");
-                        ui.add(egui::DragValue::new(&mut self.doc.ppu).range(1..=128)).on_hover_text("Densidade usada nas UVs novas e no tamanho dos tiles");
+                        ui.add(egui::DragValue::new(&mut self.doc.ppu).range(1..=128)).on_hover_text("Tamanho padrão do pixel: quantos pixels de textura cabem em 1 unidade do mundo");
                     });
+                    ui.checkbox(&mut self.lock_texel, "Manter tamanho do pixel ao esticar")
+                        .on_hover_text("Ao esticar ou escalar, a face ganha mais pixels em vez de esticar os que já tem");
                 });
                 ui.menu_button("Ver", |ui| {
                     ui.checkbox(&mut self.show_grid, "Grade");
@@ -685,7 +843,14 @@ impl App {
                     ui.checkbox(&mut self.cull, "Ocultar faces de costas");
                     ui.checkbox(&mut self.cam.ortho, "Câmera ortográfica");
                     ui.separator();
-                    if menu_item(ui, "Enquadrar seleção", "Home") {
+                    ui.checkbox(&mut self.rmb_orbit, "Botão direito orbita em vez de olhar")
+                        .on_hover_text("Desligado (padrão, como no Roblox Studio): botão direito olha em volta e Alt+botão direito orbita. Ligado: o contrário.");
+                    ui.horizontal(|ui| {
+                        ui.label("Velocidade do voo");
+                        ui.add(egui::DragValue::new(&mut self.fly_speed).speed(0.25).range(0.5..=60.0));
+                    });
+                    ui.separator();
+                    if menu_item(ui, "Enquadrar seleção", "F") {
                         self.frame_view();
                     }
                     if menu_item(ui, "Restaurar câmera", "") {
@@ -703,11 +868,11 @@ impl App {
 
     fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&self.status).color(Color32::from_rgb(236, 214, 170)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (v, f, t) = self.doc.counts();
-                    ui.label(egui::RichText::new(format!("{} objetos · {v} vértices · {f} faces · {t} triângulos", self.doc.objects.len())).weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (v, f, t) = self.doc.counts();
+                ui.label(egui::RichText::new(format!("{} objetos · {v} vértices · {f} faces · {t} triângulos", self.doc.objects.len())).weak());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(&self.status).color(Color32::from_rgb(236, 214, 170))).truncate());
                 });
             });
         });
@@ -763,7 +928,18 @@ impl App {
             ui.label("Balde preenche:");
             ui.radio_value(&mut self.fill_mode, FillMode::Contiguous, "Área de mesma cor (na face)");
             ui.radio_value(&mut self.fill_mode, FillMode::Face, "A face inteira");
-            ui.label(egui::RichText::new("A borracha deixa o pixel transparente: vira recorte no modelo.").weak().small());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Espelho");
+                ui.selectable_value(&mut self.symmetry, None, "Não");
+                for (k, n) in ["X", "Y", "Z"].iter().enumerate() {
+                    ui.selectable_value(&mut self.symmetry, Some(k), *n).on_hover_text("Pinta ao mesmo tempo o lado oposto do modelo neste eixo");
+                }
+            });
+            if self.symmetry.is_some() {
+                ui.checkbox(&mut self.sym_origin, "Espelhar pela origem do mundo").on_hover_text("Desligado: o espelho passa pelo centro do objeto pintado");
+            }
+            ui.label(egui::RichText::new("Shift+clique: linha reta desde o último pixel · , e . escurecem/clareiam a cor · a borracha deixa o pixel transparente (vira recorte).").weak().small());
         } else if self.tool.is_tile() {
             ui.strong("Tiles");
             ui.horizontal(|ui| {
@@ -797,6 +973,8 @@ impl App {
         } else {
             ui.strong("Encaixe");
             ui.checkbox(&mut self.snap, "Encaixar ao arrastar").on_hover_text("Segure Ctrl para inverter enquanto arrasta");
+            ui.checkbox(&mut self.lock_texel, "Manter tamanho do pixel")
+                .on_hover_text("Ao esticar ou escalar, a face ganha mais pixels de textura em vez de esticar os que já tem. O tamanho padrão fica em menu Textura, em \"Pixels por unidade\".");
             ui.horizontal(|ui| {
                 ui.label("Passo");
                 egui::ComboBox::from_id_salt("grid_step").width(96.0).selected_text(step_label(self.grid_step)).show_ui(ui, |ui| {
@@ -835,7 +1013,7 @@ impl App {
                     self.triangulate();
                 }
                 ui.end_row();
-                if btn(ui, "Criar face", "Fecha um buraco com 3+ vértices ou 2 arestas (F)") {
+                if btn(ui, "Criar face", "Fecha um buraco com 3+ vértices ou 2 arestas (Ctrl+F)") {
                     self.make_face();
                 }
                 if btn(ui, "Mesclar", "Funde os vértices selecionados no centro (M)") {
@@ -874,11 +1052,18 @@ impl App {
         ui.scope(|ui| {
             ui.strong("Junções");
             egui::Grid::new("join_ops").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
-                if btn(ui, "Unir objetos", "Junta os objetos selecionados em um só e solda as emendas (Ctrl+J)") {
+                if btn(ui, "Unir objetos", "Junta os objetos selecionados em um só: funde os sólidos, solda as emendas e reduz as faces (Ctrl+J)") {
                     self.join_objects();
                 }
                 if btn(ui, "Soldar", "Funde vértices mais próximos que a distância abaixo") {
                     self.weld();
+                }
+                ui.end_row();
+                if btn(ui, "Otimizar", "Reduz as faces dos objetos selecionados sem mudar a forma nem a pintura (Ctrl+M)") {
+                    self.optimize_selected();
+                }
+                if btn(ui, "Espelhar cópia", "Cria a outra metade do objeto no eixo X (outros eixos no menu Editar) e solda as duas") {
+                    self.mirror_copy(0);
                 }
                 ui.end_row();
             });
@@ -886,7 +1071,8 @@ impl App {
                 ui.label("Distância");
                 ui.add(egui::DragValue::new(&mut self.weld_dist).speed(0.005).range(0.0001..=2.0));
             });
-            ui.checkbox(&mut self.join_clean, "Limpar faces internas").on_hover_text("Ao unir/soldar, remove as faces que ficaram coladas uma na outra por dentro");
+            ui.checkbox(&mut self.join_clean, "Otimizar ao unir")
+                .on_hover_text("Ao unir/soldar: remove o que ficou por dentro, funde faces vizinhas no mesmo plano e descarta vértices sobrando. A pintura é preservada.");
             ui.label("Booleanas (2 objetos):");
             egui::Grid::new("bool_ops").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
                 if btn(ui, "União", "Funde os dois sólidos e remove tudo que ficou por dentro") {
@@ -961,6 +1147,69 @@ impl App {
         ui.spacing_mut().slider_width = (ui.available_width() - 90.0).clamp(120.0, 220.0);
         if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
             self.color = [c.r(), c.g(), c.b(), 255];
+        }
+        if self.color != self.ramp_seen {
+            self.ramp_base = self.color;
+            self.ramp_seen = self.color;
+        }
+        let avail = ui.available_width();
+        let mut pick = None;
+        let row = |ui: &mut egui::Ui, colors: &[Rgba], current: Rgba, pick: &mut Option<Rgba>| {
+            let size = ((avail - 2.0 * (colors.len() as f32 - 1.0)) / colors.len() as f32).clamp(14.0, 30.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                for c in colors {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, 22.0), Sense::click());
+                    let selected = *c == current;
+                    ui.painter().rect(
+                        rect,
+                        2.0,
+                        c32(*c),
+                        Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { Color32::WHITE } else { Color32::from_black_alpha(140) }),
+                        egui::StrokeKind::Inside,
+                    );
+                    if resp.on_hover_text(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])).clicked() {
+                        *pick = Some(*c);
+                    }
+                }
+            });
+        };
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.strong("Sombras e luzes");
+            ui.label(egui::RichText::new("teclas , e .").weak().small());
+        });
+        row(ui, &crate::color::ramp(self.ramp_base), self.color, &mut pick);
+        ui.strong("Tons vizinhos");
+        row(ui, &crate::color::neighbors(self.ramp_base), self.color, &mut pick);
+        if let Some(c) = pick {
+            // Escolher um tom não recentraliza a rampa: dá para ir e voltar entre os tons.
+            self.color = c;
+            self.ramp_seen = c;
+        }
+        if !self.recent.is_empty() {
+            ui.strong("Últimas usadas");
+            let mut pick = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                for c in &self.recent {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+                    let selected = *c == self.color;
+                    ui.painter().rect(
+                        rect,
+                        2.0,
+                        c32(*c),
+                        Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { Color32::WHITE } else { Color32::from_black_alpha(140) }),
+                        egui::StrokeKind::Inside,
+                    );
+                    if resp.clicked() {
+                        pick = Some(*c);
+                    }
+                }
+            });
+            if let Some(c) = pick {
+                self.color = c;
+            }
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -1050,25 +1299,32 @@ impl App {
 
     fn windows(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new("Atalhos e dicas").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        egui::Window::new("Atalhos e dicas").open(&mut open).resizable(false).collapsible(false).default_width(620.0).show(ctx, |ui| {
             let rows = [
-                ("Câmera", "Botão direito: orbitar · meio ou Shift+direito: mover a vista · roda: zoom · Home: enquadrar"),
-                ("Ferramentas", "Q selecionar · G mover · R girar · S escalar · B pincel · E borracha · K balde · I conta-gotas · T tile · U tile na face"),
+                ("Câmera", "W A S D: voar · Q / E: descer / subir · Shift: devagar · botão direito: olhar em volta · Alt+direito: orbitar · meio ou Shift+direito: arrastar a vista · roda: zoom · F: focar na seleção"),
+                ("Ferramentas", "C selecionar · G mover · R girar · L escalar (ou Ctrl+1 a 4, como no Roblox Studio) · B pincel · O borracha · K balde · I conta-gotas · T tile · U tile na face"),
                 ("Seleção", "1 objeto · 2 face · 3 aresta · 4 vértice · Shift soma · arrastar = caixa · Ctrl+A tudo · Esc limpa"),
-                ("Malha", "Ctrl+E extrudir · F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Del apagar · Ctrl+D duplicar"),
-                ("Pintura", "Pinte no modelo 3D ou na textura · Alt+clique captura cor · X troca as cores · [ ] tamanho do pincel"),
+                ("Mover", "Setas: um passo de grade · PgUp/PgDn: sobe/desce · Ctrl+R gira 90° · Ctrl+T tomba 90° · Ctrl+D duplica"),
+                ("Malha", "Ctrl+E extrudir · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar"),
+                ("Pintura", "Shift+clique: linha reta desde o último pixel · Alt+clique captura cor · X troca as cores · [ ] tamanho · , e . tom mais escuro / mais claro · Espelho X/Y/Z no painel"),
                 ("Tiles", "Arraste na textura para escolher o tile · clique no plano para colocar · Z gira · V espelha · Tab eixo · PgUp/PgDn move o plano"),
                 ("Geral", "Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Ctrl+S salvar · Ctrl+O abrir · Ctrl+N novo"),
             ];
+            let width = (ctx.screen_rect().width() - 80.0).clamp(260.0, 640.0);
+            ui.set_width(width);
             egui::Grid::new("help").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 for (k, v) in rows {
                     ui.strong(k);
-                    ui.label(v);
+                    ui.scope(|ui| {
+                        ui.set_max_width(width - 110.0);
+                        ui.add(egui::Label::new(v).wrap());
+                    });
                     ui.end_row();
                 }
             });
             ui.separator();
-            ui.label("Dica de junção: encoste duas peças na grade, selecione as duas e use \"Unir objetos\" — os vértices da emenda são soldados e as faces de dentro somem. Para peças que se atravessam, use a booleana \"União\".");
+            ui.label("Tamanho do pixel: ao esticar ou escalar, a face ganha pixels novos (na cor predominante dela) em vez de esticar a pintura. O padrão fica em menu Textura, em \"Pixels por unidade\".");
+            ui.label("Junção: selecione as peças e use \"Unir objetos\" — sólidos que se tocam ou se atravessam viram um só, o que ficou por dentro some e as faces no mesmo plano são fundidas, sem perder a pintura.");
         });
         self.show_help = open;
 
@@ -1200,6 +1456,9 @@ impl App {
                     "inset" => self.inset(),
                     "subdivide" => self.subdivide(),
                     "join" => self.join_objects(),
+                    "optimize" => self.optimize_selected(),
+                    "mirrorcopy" => self.mirror_copy(0),
+                    "rot90" => self.rotate90(1),
                     "union" => self.boolean(BoolOp::Union),
                     "subtract" => self.boolean(BoolOp::Subtract),
                     "intersect" => self.boolean(BoolOp::Intersect),
@@ -1235,6 +1494,14 @@ impl App {
                     }
                 }
                 "help" => self.show_help = true,
+                "lock" => self.lock_texel = arg != "0",
+                "sym" => self.symmetry = ["x", "y", "z"].iter().position(|a| *a == arg),
+                "scale" => {
+                    let v: Vec<f32> = arg.split('/').filter_map(|x| x.parse().ok()).collect();
+                    if v.len() == 3 {
+                        self.scale_selection(Vec3::new(v[0], v[1], v[2]));
+                    }
+                }
                 "cam" => {
                     let v: Vec<f32> = arg.split('/').filter_map(|x| x.parse().ok()).collect();
                     if v.len() == 3 {
@@ -1315,6 +1582,13 @@ impl eframe::App for App {
                     raw.events.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: self.input_mods });
                 }
             }
+            // "s:<comando>": roda um comando de ARCANA_SCRIPT no meio da entrada roteirizada.
+            "s" => self.script.push(arg.to_string()),
+            "kd" | "ku" => {
+                if let Some(key) = Key::from_name(arg) {
+                    raw.events.push(egui::Event::Key { key, physical_key: None, pressed: name == "kd", repeat: false, modifiers: self.input_mods });
+                }
+            }
             "mod" => {
                 self.input_mods = match arg {
                     "shift" => egui::Modifiers::SHIFT,
@@ -1330,7 +1604,7 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frame_no += 1;
-        if self.frame_no == 3 && !self.script.is_empty() {
+        if self.frame_no >= 3 && !self.script.is_empty() {
             self.run_script();
         }
         self.sel.sanitize(&self.doc);
@@ -1346,6 +1620,7 @@ impl eframe::App for App {
             self.tex_fit = true;
         }
         self.shortcuts(ctx);
+        self.fly_camera(ctx);
         self.menu_bar(ctx);
         self.status_bar(ctx);
         self.sel.sanitize(&self.doc);
@@ -1355,6 +1630,12 @@ impl eframe::App for App {
         self.sel.sanitize(&self.doc);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| self.viewport_ui(ui, frame));
         self.windows(ctx);
+        if self.gc_pending && matches!(self.drag, Drag::None) {
+            self.gc_pending = false;
+            if self.doc.gc_allocs() {
+                self.tex_dirty = true;
+            }
+        }
 
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "sem título".into());
         let title = format!("{name}{} — Arcana 3D", if self.modified { " •" } else { "" });

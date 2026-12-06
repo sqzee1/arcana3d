@@ -62,7 +62,7 @@ impl Image {
         }
     }
 
-    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, size: i32, c: Rgba) {
+    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, size: i32, c: Rgba, clip: Option<(i32, i32, i32, i32)>) {
         let (mut x, mut y) = (x0, y0);
         let dx = (x1 - x0).abs();
         let dy = -(y1 - y0).abs();
@@ -70,7 +70,7 @@ impl Image {
         let sy = if y0 < y1 { 1 } else { -1 };
         let mut err = dx + dy;
         loop {
-            self.brush(x, y, size, c, None);
+            self.brush(x, y, size, c, clip);
             if x == x1 && y == y1 {
                 break;
             }
@@ -173,7 +173,7 @@ pub fn point_in_poly(p: Vec2, poly: &[Vec2]) -> bool {
     inside
 }
 
-fn dist_to_poly(p: Vec2, poly: &[Vec2]) -> f32 {
+pub fn dist_to_poly(p: Vec2, poly: &[Vec2]) -> f32 {
     let n = poly.len();
     let mut best = f32::MAX;
     for i in 0..n {
@@ -203,6 +203,22 @@ impl Occupancy {
                 self.grid[(yy as u32 * self.w + xx as u32) as usize] = true;
             }
         }
+    }
+
+    /// Marca como ocupado todo pixel não transparente da imagem.
+    pub fn mark_opaque(&mut self, img: &Image) {
+        for y in 0..self.h.min(img.h) {
+            for x in 0..self.w.min(img.w) {
+                if img.px[((y * img.w + x) * 4 + 3) as usize] != 0 {
+                    self.grid[(y * self.w + x) as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// O pixel está ocupado? Fora da área conta como ocupado.
+    pub fn get(&self, x: i32, y: i32) -> bool {
+        x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || self.grid[(y as u32 * self.w + x as u32) as usize]
     }
 
     pub fn grow(&mut self, w: u32, h: u32) {

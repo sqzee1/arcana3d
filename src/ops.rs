@@ -13,6 +13,7 @@ impl App {
     pub fn push_undo(&mut self) {
         self.history.push(&self.doc);
         self.modified = true;
+        self.gc_pending = true;
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
@@ -22,6 +23,8 @@ impl App {
     pub fn undo(&mut self) {
         if self.history.undo(&mut self.doc) {
             self.sel.clear();
+            self.last_paint = None;
+            self.last_px = None;
             self.tex_dirty = true;
             self.say("Desfeito");
         } else {
@@ -361,19 +364,23 @@ impl App {
             merged += mesh.weld(self.weld_dist, None);
             if self.join_clean {
                 removed += mesh.remove_internal_faces();
+                removed += self.doc.optimize_object(o, true);
             }
         }
         self.drop_empty_objects();
         self.sel.clear();
+        self.tex_dirty = true;
         if merged + removed == 0 {
             self.history.discard_last();
             self.say("Soldar: nada a menos da distância configurada");
         } else {
-            self.say(format!("Soldados {merged} vértices, {removed} faces internas removidas"));
+            self.say(format!("Soldados {merged} vértices, {removed} faces eliminadas"));
         }
     }
 
-    /// Junta os objetos selecionados em um só, soldando as emendas.
+    /// Junta os objetos selecionados em um só. Com "Otimizar ao unir": sólidos que
+    /// se tocam são fundidos de verdade (o interior some), as emendas são soldadas
+    /// e as faces no mesmo plano viram uma só, levando a pintura junto.
     pub fn join_objects(&mut self) {
         if self.sel_mode != SelMode::Object || self.sel.objects.len() < 2 {
             self.say("Unir: selecione 2 ou mais objetos (Shift+clique no modo Objeto)");
@@ -382,18 +389,40 @@ impl App {
         self.push_undo();
         let list: Vec<usize> = self.sel.objects.iter().copied().collect();
         let keep = self.primary.filter(|p| list.contains(p)).unwrap_or(list[0]);
+        let before: usize = list.iter().map(|o| self.doc.objects[*o].mesh.faces.len()).sum();
+        let mut acc = self.doc.objects[keep].mesh.clone();
+        let mut fused = 0;
         for &o in &list {
-            if o != keep {
-                let other = self.doc.objects[o].mesh.clone();
-                self.doc.objects[keep].mesh.append(&other);
+            if o == keep {
+                continue;
             }
+            let other = &self.doc.objects[o].mesh;
+            let touching = match (acc.bounds(), other.bounds()) {
+                (Some((al, ah)), Some((bl, bh))) => (0..3).all(|k| al[k] <= bh[k] + 1e-4 && bl[k] <= ah[k] + 1e-4),
+                _ => false,
+            };
+            if self.join_clean && touching && acc.is_solid() && other.is_solid() {
+                let r = csg::boolean(&acc, other, BoolOp::Union);
+                let (va, vb, vr) = (acc.volume(), other.volume(), r.volume());
+                // Só aceita a fusão se o resultado for um sólido coerente.
+                if r.is_solid() && vr >= va.max(vb) - 1e-3 && vr <= va + vb + 1e-3 {
+                    acc = r;
+                    fused += 1;
+                    continue;
+                }
+            }
+            acc.append(other);
         }
-        let (mut merged, mut removed) = (0, 0);
+        let mut merged = 0;
         if self.join_clean {
-            let mesh = &mut self.doc.objects[keep].mesh;
-            merged = mesh.weld(self.weld_dist, None);
-            removed = mesh.remove_internal_faces();
+            merged = acc.weld(self.weld_dist, None);
+            acc.remove_internal_faces();
         }
+        self.doc.objects[keep].mesh = acc;
+        if self.join_clean {
+            self.doc.optimize_object(keep, true);
+        }
+        let after = self.doc.objects[keep].mesh.faces.len();
         let name = self.doc.objects[keep].name.clone();
         for &o in list.iter().rev() {
             if o != keep {
@@ -402,7 +431,82 @@ impl App {
         }
         let idx = self.doc.objects.iter().position(|o| o.name == name).unwrap_or(0);
         self.select_object(idx);
-        self.say(format!("Objetos unidos em \"{name}\" ({merged} vértices soldados, {removed} faces internas removidas)"));
+        self.tex_dirty = true;
+        if self.join_clean {
+            self.say(format!("Unidos em \"{name}\": de {before} para {after} faces ({fused} sólidos fundidos, {merged} vértices soldados)"));
+        } else {
+            self.say(format!("Unidos em \"{name}\" sem otimizar: {after} faces"));
+        }
+    }
+
+    /// Reduz as faces dos objetos selecionados (ou de todos) sem mudar forma nem pintura.
+    pub fn optimize_selected(&mut self) {
+        let mut objs: Vec<usize> = self.sel.verts_by_obj(&self.doc, self.sel_mode).keys().copied().collect();
+        if objs.is_empty() {
+            objs = (0..self.doc.objects.len()).collect();
+        }
+        self.push_undo();
+        let (mut before, mut after, mut welded) = (0, 0, 0);
+        for o in objs {
+            before += self.doc.objects[o].mesh.faces.len();
+            let mesh = &mut self.doc.objects[o].mesh;
+            welded += mesh.weld(self.weld_dist, None);
+            mesh.remove_internal_faces();
+            self.doc.optimize_object(o, true);
+            after += self.doc.objects[o].mesh.faces.len();
+        }
+        self.drop_empty_objects();
+        self.sel.sanitize(&self.doc);
+        if self.sel_mode != SelMode::Object {
+            self.sel.clear();
+        }
+        self.tex_dirty = true;
+        if before == after && welded == 0 {
+            self.history.discard_last();
+            self.say("Otimizar: a malha já está no mínimo de faces");
+        } else {
+            self.say(format!("Malha otimizada: de {before} para {after} faces, {welded} vértices soldados"));
+        }
+    }
+
+    /// Cria a outra metade dos objetos selecionados, espelhada pelo plano que passa
+    /// pela origem, e solda as duas metades. As duas usam a mesma pintura.
+    pub fn mirror_copy(&mut self, axis: usize) {
+        if self.sel_mode != SelMode::Object || self.sel.objects.is_empty() {
+            self.say("Espelhar cópia: selecione objetos (tecla 1)");
+            return;
+        }
+        let name = ["X", "Y", "Z"][axis];
+        let list: Vec<usize> = self.sel.objects.iter().copied().collect();
+        for &o in &list {
+            if let Some((lo, hi)) = self.doc.objects[o].mesh.bounds() {
+                if lo[axis] < -1e-4 && hi[axis] > 1e-4 {
+                    self.say(format!(
+                        "Espelhar cópia: \"{}\" atravessa o plano {name} = 0. Deixe o objeto inteiro de um lado só (encostado em {name} = 0 para as metades se soldarem).",
+                        self.doc.objects[o].name
+                    ));
+                    return;
+                }
+            }
+        }
+        self.push_undo();
+        let mut removed = 0;
+        for &o in &list {
+            let mesh = &mut self.doc.objects[o].mesh;
+            let mut copy = mesh.clone();
+            for v in &mut copy.verts {
+                v[axis] = -v[axis];
+            }
+            let all: Vec<usize> = (0..copy.faces.len()).collect();
+            copy.flip(&all);
+            mesh.append(&copy);
+            mesh.weld(self.weld_dist, None);
+            removed += mesh.remove_internal_faces();
+            mesh.merge_coplanar();
+        }
+        self.drop_empty_objects();
+        self.sel.sanitize(&self.doc);
+        self.say(format!("Cópia espelhada em {name} criada e soldada ({removed} faces internas removidas). As duas metades compartilham a pintura."));
     }
 
     pub fn separate(&mut self) {
@@ -528,40 +632,86 @@ impl App {
         self.say(format!("{what} concluída: \"{name}\" agora tem {faces} faces"));
     }
 
-    pub fn snap_to_grid(&mut self) {
+    /// Aplica uma transformação aos vértices selecionados, mantendo o tamanho do
+    /// pixel nas faces que esticarem. Devolve false se não havia seleção.
+    fn transform_selection(&mut self, f: impl Fn(Vec3) -> Vec3) -> bool {
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         if verts.is_empty() {
-            self.say("Encaixar na grade: selecione algo primeiro");
-            return;
+            return false;
         }
         self.push_undo();
-        let g = self.grid_step;
-        for (o, vs) in verts {
-            for v in vs {
-                let p = &mut self.doc.objects[o].mesh.verts[v as usize];
-                *p = (*p / g).round() * g;
-            }
-        }
-        self.say(format!("Vértices encaixados na grade de {g}"));
-    }
-
-    pub fn mirror(&mut self, axis: usize) {
-        let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
-        if verts.is_empty() {
-            self.say("Espelhar: selecione algo primeiro");
-            return;
-        }
-        self.push_undo();
-        let mut lo = Vec3::splat(f32::MAX);
-        let mut hi = Vec3::splat(f32::MIN);
+        let locks = if self.lock_texel { self.doc.lock_faces(&verts) } else { Vec::new() };
         for (o, vs) in &verts {
             for v in vs {
-                let p = self.doc.objects[*o].mesh.verts[*v as usize];
+                let p = &mut self.doc.objects[*o].mesh.verts[*v as usize];
+                *p = f(*p);
+            }
+        }
+        if !locks.is_empty() {
+            self.doc.apply_locks(&locks);
+            if self.doc.finalize_locks(&locks) {
+                self.tex_dirty = true;
+            }
+        }
+        true
+    }
+
+    fn selection_center(&self) -> Option<Vec3> {
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for (o, vs) in self.sel.verts_by_obj(&self.doc, self.sel_mode) {
+            for v in vs {
+                let p = self.doc.objects[o].mesh.verts[v as usize];
                 lo = lo.min(p);
                 hi = hi.max(p);
             }
         }
-        let c = (lo + hi) * 0.5;
+        (lo.x <= hi.x).then(|| (lo + hi) * 0.5)
+    }
+
+    pub fn snap_to_grid(&mut self) {
+        let g = self.grid_step;
+        if self.transform_selection(|p| (p / g).round() * g) {
+            self.say(format!("Vértices encaixados na grade de {g}"));
+        } else {
+            self.say("Encaixar na grade: selecione algo primeiro");
+        }
+    }
+
+    /// Empurra a seleção um passo de grade na direção dada.
+    pub fn nudge(&mut self, dir: Vec3) {
+        let d = dir * self.grid_step;
+        if self.transform_selection(|p| p + d) {
+            self.say(format!("Movido {:+.3}  {:+.3}  {:+.3}", d.x, d.y, d.z));
+        }
+    }
+
+    /// Gira a seleção 90° em torno do próprio centro (eixo 1 = em pé, 0 = tombar).
+    pub fn rotate90(&mut self, axis: usize) {
+        let Some(c) = self.selection_center() else {
+            self.say("Girar 90°: selecione algo primeiro");
+            return;
+        };
+        let q = glam::Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][axis], std::f32::consts::FRAC_PI_2);
+        // Arredonda para não acumular erro de ponto flutuante a cada giro.
+        let fix = |v: Vec3| (v * 4096.0).round() / 4096.0;
+        self.transform_selection(|p| fix(c + q * (p - c)));
+        self.say(if axis == 1 { "Girado 90°" } else { "Tombado 90°" });
+    }
+
+    /// Escala a seleção em torno do próprio centro.
+    pub fn scale_selection(&mut self, s: Vec3) {
+        let Some(c) = self.selection_center() else { return };
+        self.transform_selection(|p| c + (p - c) * s);
+    }
+
+    pub fn mirror(&mut self, axis: usize) {
+        let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
+        let Some(c) = self.selection_center() else {
+            self.say("Espelhar: selecione algo primeiro");
+            return;
+        };
+        self.push_undo();
         for (o, vs) in &verts {
             let mesh = &mut self.doc.objects[*o].mesh;
             for v in vs {
@@ -572,6 +722,18 @@ impl App {
             mesh.flip(&flip);
         }
         self.say(format!("Espelhado no eixo {}", ["X", "Y", "Z"][axis]));
+    }
+
+    pub fn clear_unused_pixels(&mut self) {
+        self.push_undo();
+        let n = self.doc.clear_unused_pixels();
+        if n == 0 {
+            self.history.discard_last();
+            self.say("Não há pixels fora das faces");
+        } else {
+            self.tex_dirty = true;
+            self.say(format!("{n} pixels fora das faces foram apagados"));
+        }
     }
 
     /// Refaz a UV das faces selecionadas com densidade de pixel uniforme.
@@ -649,6 +811,6 @@ impl App {
             return;
         }
         self.cam.target = (lo + hi) * 0.5;
-        self.cam.dist = ((hi - lo).length() * 1.4).clamp(1.5, 200.0);
+        self.cam.dist = self.cam.fit_dist((hi - lo).length() * 0.5, self.view_aspect);
     }
 }

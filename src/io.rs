@@ -18,6 +18,8 @@ struct ProjectFile {
     palette: Vec<Rgba>,
     #[serde(default)]
     color_counter: usize,
+    #[serde(default)]
+    allocs: Vec<(i32, i32, i32, i32)>,
     objects: Vec<Object>,
     texture_png: String,
 }
@@ -30,6 +32,7 @@ pub fn save_project(doc: &Document, path: &Path) -> Result<(), String> {
         ppu: doc.ppu,
         palette: doc.palette.clone(),
         color_counter: doc.color_counter,
+        allocs: doc.allocs.clone(),
         objects: doc.objects.clone(),
         texture_png: base64::engine::general_purpose::STANDARD.encode(png),
     };
@@ -55,6 +58,7 @@ pub fn load_project(path: &Path) -> Result<Document, String> {
         ppu: file.ppu.clamp(1, 256),
         palette: if file.palette.is_empty() { default_palette() } else { file.palette },
         color_counter: file.color_counter,
+        allocs: file.allocs,
     })
 }
 

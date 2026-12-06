@@ -149,6 +149,11 @@ impl App {
             }
         }
 
+        if let (Some(a), Some((x, y)), true, true) = (self.last_px, cell, mods.shift && resp.hovered(), matches!(self.tool, Tool::Pencil | Tool::Eraser)) {
+            let (p0, p1) = (to_screen(Vec2::new(a.0 as f32 + 0.5, a.1 as f32 + 0.5)), to_screen(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+            painter.line_segment([p0, p1], Stroke::new(3.0_f32, Color32::from_black_alpha(150)));
+            painter.line_segment([p0, p1], Stroke::new(1.2_f32, Color32::WHITE));
+        }
         if self.tool.is_paint() {
             if pressed && over {
                 if let Some((x, y)) = cell {
@@ -156,7 +161,10 @@ impl App {
                         self.pick_color(x, y);
                     } else {
                         self.push_undo();
-                        self.tex_paint(x, y, x, y);
+                        self.note_color();
+                        // Shift+clique: linha reta desde o último pixel pintado.
+                        let from = self.last_px.filter(|_| mods.shift && self.tool != Tool::Fill).unwrap_or((x, y));
+                        self.tex_paint(from.0, from.1, x, y);
                         if self.tool != Tool::Fill {
                             self.drag = Drag::TexPaint { last: (x, y) };
                         }
@@ -234,8 +242,8 @@ impl App {
     fn tex_paint(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
         let (color, brush, mode, tool) = (self.color, self.brush, self.fill_mode, self.tool);
         match tool {
-            Tool::Pencil => self.doc.tex_mut().line(x0, y0, x1, y1, brush, color),
-            Tool::Eraser => self.doc.tex_mut().line(x0, y0, x1, y1, brush, [0; 4]),
+            Tool::Pencil => self.doc.tex_mut().line(x0, y0, x1, y1, brush, color, None),
+            Tool::Eraser => self.doc.tex_mut().line(x0, y0, x1, y1, brush, [0; 4], None),
             Tool::Fill => {
                 let p = Vec2::new(x1 as f32 + 0.5, y1 as f32 + 0.5);
                 let face = match mode {
@@ -249,6 +257,47 @@ impl App {
             }
             _ => {}
         }
+        if self.symmetry.is_some() {
+            // Espelho: cada pixel do traço também é pintado no lado oposto do modelo.
+            let mut pts = vec![(x1, y1)];
+            if tool != Tool::Fill {
+                let n = (x1 - x0).abs().max((y1 - y0).abs());
+                pts = (0..=n).map(|i| if n == 0 { (x0, y0) } else { (x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) }).collect();
+            }
+            for (x, y) in pts {
+                if let Some((oi, hit)) = self.mirror_px(x, y) {
+                    self.stamp(oi, &hit);
+                }
+            }
+        }
+        self.last_px = Some((x1, y1));
         self.tex_dirty = true;
+    }
+
+    /// Ponto do modelo que fica do outro lado do espelho de pintura para um pixel da textura.
+    fn mirror_px(&self, x: i32, y: i32) -> Option<(usize, crate::mesh::Hit)> {
+        let axis = self.symmetry?;
+        let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        for (oi, o) in self.doc.objects.iter().enumerate().filter(|(_, o)| o.visible) {
+            for (fi, f) in o.mesh.faces.iter().enumerate() {
+                if !point_in_poly(p, &f.uv) {
+                    continue;
+                }
+                let Some(mut pos) = o.mesh.uv_to_pos(fi, p) else { continue };
+                let mut n = o.mesh.face_normal(fi);
+                let c = self.sym_center(oi)[axis];
+                pos[axis] = 2.0 * c - pos[axis];
+                n[axis] = -n[axis];
+                // Raio de fora para dentro, bem em cima do ponto espelhado.
+                let (ro, rd) = (pos + n * 0.02, -n);
+                let hit = if self.sym_origin {
+                    self.doc.raycast(ro, rd, false)
+                } else {
+                    o.mesh.raycast(ro, rd, false).map(|h| (oi, h))
+                };
+                return hit.filter(|(_, h)| h.t < 0.05);
+            }
+        }
+        None
     }
 }

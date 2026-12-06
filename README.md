@@ -30,13 +30,23 @@ atalho `.desktop` em `~/.local/share`):
   girar e escalar com gizmo e encaixe na grade; extrudir faces e arestas, inset,
   subdividir, triangular, dividir aresta, conectar vértices, criar face,
   mesclar vértices, inverter normais, espelhar, separar e duplicar.
-- **Junções**: *Unir objetos* solda os vértices da emenda e remove as faces que
-  ficaram coladas por dentro; as booleanas (*União*, *Subtrair*, *Interseção*)
-  resolvem peças que se atravessam e preservam a pintura.
+- **Junções**: *Unir objetos* funde de verdade os sólidos que se tocam ou se
+  atravessam (o que ficou por dentro some), solda as emendas, funde as faces
+  vizinhas no mesmo plano e descarta vértices sobrando — levando a pintura
+  junto. *Otimizar* faz essa limpeza em qualquer malha, *Espelhar cópia* cria a
+  outra metade de um modelo e as booleanas (*União*, *Subtrair*, *Interseção*)
+  continuam disponíveis à parte.
+- **Tamanho do pixel travado**: ao esticar ou escalar, a face ganha pixels novos
+  (na cor predominante dela) em vez de esticar a pintura; o padrão é definido em
+  *Textura*, "Pixels por unidade" (16 px por unidade). Dá para desligar em
+  "Manter tamanho do pixel".
 - **Pixel art**: pincel, borracha (pixel transparente vira recorte), balde e
-  conta-gotas, tanto no modelo 3D quanto no editor de textura. Cada face nova
-  ganha um retângulo próprio no atlas com densidade de pixel uniforme
-  (16 px por unidade por padrão), e a textura cresce sozinha quando precisa.
+  conta-gotas, tanto no modelo 3D quanto no editor de textura. Shift+clique
+  traça uma linha reta desde o último pixel (como no Aseprite), o espelho X/Y/Z
+  pinta os dois lados do modelo ao mesmo tempo, e o painel de cor mostra uma
+  rampa de sombras e luzes da cor escolhida, tons vizinhos e as últimas cores
+  usadas. Cada face nova ganha um retângulo próprio no atlas, a textura cresce
+  sozinha quando precisa e arte pintada à mão no atlas nunca é sobrescrita.
 - **Tiles**: importe um tileset PNG (*Textura → Importar PNG*), arraste na
   textura para escolher o tile e clique no plano de trabalho para colocar quads,
   ou use *Tile na face* para aplicar o tile em faces existentes.
@@ -47,18 +57,19 @@ atalho `.desktop` em `~/.local/share`):
 
 | Grupo | Teclas |
 | --- | --- |
-| Câmera | botão direito orbita · meio (ou Shift+direito) move a vista · roda dá zoom · Home enquadra |
-| Ferramentas | Q selecionar · G mover · R girar · S escalar · B pincel · E borracha · K balde · I conta-gotas · T tile · U tile na face |
+| Câmera | W A S D voa · Q / E desce / sobe · Shift devagar · botão direito olha em volta · Alt+direito orbita · meio (ou Shift+direito) arrasta a vista · roda dá zoom · F foca na seleção |
+| Ferramentas | C selecionar · G mover · R girar · L escalar (ou Ctrl+1 a 4, como no Roblox Studio) · B pincel · O borracha · K balde · I conta-gotas · T tile · U tile na face |
 | Seleção | 1 objeto · 2 face · 3 aresta · 4 vértice · Shift soma · arrastar = caixa · Ctrl+A tudo · Esc limpa |
-| Malha | Ctrl+E extrudir · F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Del apagar · Ctrl+D duplicar |
-| Pintura | Alt+clique captura a cor · X troca as cores · [ ] tamanho do pincel |
+| Mover | setas: um passo de grade · PgUp/PgDn sobe/desce · Ctrl+R gira 90° · Ctrl+T tomba 90° · Ctrl+D duplica |
+| Malha | Ctrl+E extrudir · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar |
+| Pintura | Shift+clique linha reta · Alt+clique captura a cor · X troca as cores · [ ] tamanho do pincel · , e . tom mais escuro / mais claro |
 | Tiles | Z gira · V espelha · Tab troca o eixo do plano · PgUp/PgDn move o plano · Alt+clique leva o plano à face · Ctrl+clique apaga |
 | Geral | Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Ctrl+S salvar · Ctrl+O abrir · Ctrl+N novo |
 
 ## Desenvolvimento
 
 ```sh
-cargo test            # malha, booleanas, UV automático, pintura, arquivos
+cargo test --release  # malha, booleanas, UV, trava de pixel, união otimizada, pintura, arquivos
 ```
 
 Para conferir a interface sem usar o mouse, o app aceita um roteiro por
@@ -70,7 +81,8 @@ ARCANA_SHOT=/tmp/tela.png ARCANA_SCRIPT="demo,tool:b" ./target/release/arcana3d
 
 `ARCANA_SCRIPT` roda ações no início (`demo`, `add:cube`, `mode:face`,
 `op:extrude`…) e `ARCANA_INPUT` injeta eventos, um por quadro
-(`m:x,y` move o ponteiro, `d`/`u` aperta/solta, `k:G` tecla, `mod:ctrl`).
+(`m:x,y` move o ponteiro, `d`/`u` aperta/solta, `k:G` tecla, `kd:W`/`ku:W`
+segura/solta uma tecla, `mod:ctrl`, `s:op:join` roda uma ação do roteiro).
 
 ## Organização do código
 
@@ -80,7 +92,8 @@ ARCANA_SHOT=/tmp/tela.png ARCANA_SCRIPT="demo,tool:b" ./target/release/arcana3d
 | `src/csg.rs` | booleanas por árvore BSP, com UV preservada |
 | `src/primitives.rs` | geradores das formas básicas |
 | `src/texture.rs` | imagem do atlas, ferramentas de pintura, ocupação do atlas |
-| `src/doc.rs` | documento, UV automática, seleção e histórico |
+| `src/doc.rs` | documento, UV automática, trava de tamanho do pixel, otimização de malha, seleção e histórico |
+| `src/color.rs` | rampa de sombra/luz e tons vizinhos |
 | `src/io.rs` | projeto `.a3d`, OBJ e glTF |
 | `src/render.rs` | renderizador wgpu (fora da tela, MSAA) |
 | `src/viewport.rs` | viewport 3D: câmera, gizmos, pintura 3D, tiles |

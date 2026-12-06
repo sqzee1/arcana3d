@@ -53,8 +53,34 @@ impl Camera {
         let (r, u) = (self.right(), self.up());
         self.target += (-r * dx + u * dy) * k;
     }
+    /// Distância para uma esfera de raio `radius` caber inteira na vista.
+    pub fn fit_dist(&self, radius: f32, aspect: f32) -> f32 {
+        (radius / (FOV * 0.5).tan() / aspect.clamp(0.2, 1.0) * 1.15).clamp(1.5, 300.0)
+    }
+    /// Olha em volta sem sair do lugar (o olho fica parado, o alvo gira).
+    pub fn look(&mut self, dx: f32, dy: f32) {
+        let eye = self.eye();
+        self.yaw -= dx * 0.005;
+        self.pitch = (self.pitch + dy * 0.005).clamp(-1.57, 1.57);
+        self.target = eye - self.dir() * self.dist;
+    }
+    /// Voa: para frente (na direção do olhar), para o lado e para cima.
+    pub fn fly(&mut self, fwd: f32, right: f32, up: f32) {
+        if self.ortho {
+            self.dist = (self.dist * (-fwd * 0.25).exp()).clamp(0.2, 400.0);
+        } else {
+            self.target -= self.dir() * fwd;
+        }
+        self.target += self.right() * right + Vec3::Y * up;
+    }
     pub fn zoom(&mut self, factor: f32) {
-        self.dist = (self.dist * factor).clamp(0.2, 400.0);
+        let nd = self.dist * factor;
+        if nd < 0.6 && factor < 1.0 && !self.ortho {
+            // Já está colada no alvo: em vez de travar, a câmera segue em frente.
+            self.target -= self.dir() * (1.0 - factor) * self.dist.max(2.0);
+        } else {
+            self.dist = nd.clamp(0.2, 400.0);
+        }
     }
 }
 

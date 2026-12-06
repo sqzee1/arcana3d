@@ -1,6 +1,6 @@
 //! Viewport 3D: navegação, seleção, gizmos, pintura direta no modelo e tiles.
 
-use crate::app::{App, Drag, Elem, FillMode, Tool};
+use crate::app::{App, Drag, Elem, FillMode, PaintMark, Tool};
 use crate::camera::View;
 use crate::doc::SelMode;
 use crate::mesh::{edge_key, face_basis, Face, Hit};
@@ -56,8 +56,10 @@ impl App {
             let d = resp.drag_delta();
             if mods.shift {
                 self.cam.pan(d.x, d.y, rect.height());
-            } else {
+            } else if mods.alt != self.rmb_orbit {
                 self.cam.orbit(d.x, d.y);
+            } else {
+                self.cam.look(d.x, d.y);
             }
         }
         if resp.dragged_by(PointerButton::Middle) {
@@ -73,6 +75,7 @@ impl App {
             }
         }
 
+        self.view_aspect = rect.width() / rect.height().max(1.0);
         let view = View::new(&self.cam, rect);
         let over = resp.hovered() || resp.is_pointer_button_down_on();
         self.hover = None;
@@ -135,6 +138,15 @@ impl App {
         }
 
         self.draw_gizmo(&painter, &view);
+        // Guia da linha reta (Shift) a partir do último pixel pintado.
+        if matches!(self.tool, Tool::Pencil | Tool::Eraser) && mods.shift && self.hover.is_some() {
+            if let (Some(m), Some(p)) = (self.last_paint, pointer) {
+                if let Some(a) = view.project(m.pos) {
+                    painter.line_segment([a, p], Stroke::new(3.0_f32, Color32::from_black_alpha(150)));
+                    painter.line_segment([a, p], Stroke::new(1.2_f32, Color32::WHITE));
+                }
+            }
+        }
         if let (Drag::BoxSel { start }, Some(p)) = (&self.drag, pointer) {
             let r = Rect::from_two_pos(*start, p);
             painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(255, 160, 40, 28));
@@ -230,13 +242,18 @@ impl App {
                 Some(handle) => {
                     let pivot = self.gizmo_pivot().unwrap_or(Vec3::ZERO);
                     let mut orig = Vec::new();
-                    for (o, vs) in self.sel.verts_by_obj(&self.doc, self.sel_mode) {
+                    let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
+                    for (o, vs) in &verts {
                         for v in vs {
-                            orig.push((o, v, self.doc.objects[o].mesh.verts[v as usize]));
+                            orig.push((*o, *v, self.doc.objects[*o].mesh.verts[*v as usize]));
                         }
                     }
                     self.push_undo();
-                    self.drag = Drag::Gizmo { handle, start, pivot, orig, changed: false };
+                    let locks = if self.lock_texel { self.doc.lock_faces(&verts) } else { Vec::new() };
+                    // Com pouca coisa travada dá para refazer a textura a cada quadro do arrasto.
+                    let live = (locks.len() as u64) * (self.doc.tex.w as u64 * self.doc.tex.h as u64) <= 8_000_000;
+                    self.drag =
+                        Drag::Gizmo { handle, start, pivot, orig, changed: false, locks, live, tex0: self.doc.tex.clone(), allocs0: self.doc.allocs.clone() };
                 }
                 None => self.drag = Drag::BoxSel { start },
             }
@@ -248,9 +265,15 @@ impl App {
         }
         if resp.drag_stopped_by(PointerButton::Primary) {
             match std::mem::replace(&mut self.drag, Drag::None) {
-                Drag::Gizmo { changed, .. } => {
+                Drag::Gizmo { changed, locks, live, tex0, allocs0, .. } => {
                     if !changed {
+                        self.doc.tex = tex0;
+                        self.doc.allocs = allocs0;
+                        self.doc.apply_locks(&locks);
                         self.history.discard_last();
+                        self.tex_dirty = true;
+                    } else if !locks.is_empty() && !live && self.doc.finalize_locks(&locks) {
+                        self.tex_dirty = true;
                     }
                 }
                 Drag::BoxSel { start } => {
@@ -270,7 +293,7 @@ impl App {
 
     fn gizmo_update(&mut self, view: &View, p: Pos2, mods: egui::Modifiers) {
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
-        if let Drag::Gizmo { handle, start, pivot, orig, changed } = &mut drag {
+        if let Drag::Gizmo { handle, start, pivot, orig, changed, locks, live, tex0, allocs0 } = &mut drag {
             let (handle, start, pivot) = (*handle, *start, *pivot);
             let snap = self.snap != mods.command;
             let l = GIZMO_PX * view.world_per_point(pivot);
@@ -361,6 +384,17 @@ impl App {
                     *changed = true;
                 }
                 self.doc.objects[*o].mesh.verts[*v as usize] = np;
+            }
+            if !locks.is_empty() {
+                if *live {
+                    self.doc.tex = tex0.clone();
+                    self.doc.allocs = allocs0.clone();
+                }
+                self.doc.apply_locks(locks);
+                if *live {
+                    self.doc.finalize_locks(locks);
+                    self.tex_dirty = true;
+                }
             }
             self.status = msg;
         }
@@ -536,9 +570,13 @@ impl App {
                     }
                 } else if self.hover.is_some() {
                     self.push_undo();
+                    self.note_color();
                     if self.tool == Tool::Fill {
                         self.paint_at(view, p);
                     } else {
+                        if mods.shift {
+                            self.paint_line_to(view, p);
+                        }
                         self.drag = Drag::Paint { last: p };
                         self.paint_at(view, p);
                     }
@@ -571,15 +609,72 @@ impl App {
         }
     }
 
+    /// Linha reta do último pixel pintado até o ponteiro (Shift+clique, como no Aseprite).
+    fn paint_line_to(&mut self, view: &View, pos: Pos2) {
+        let Some(mark) = self.last_paint else { return };
+        let (ro, rd) = view.ray(pos);
+        let Some((oi, hit)) = self.doc.raycast(ro, rd, self.cull) else { return };
+        let same_face = mark.obj == oi && mark.face == hit.face && self.symmetry.is_none();
+        if same_face {
+            // Mesma face: linha perfeita, pixel a pixel, direto na textura.
+            let face = &self.doc.objects[oi].mesh.faces[hit.face];
+            let r = crate::doc::uv_rect(&face.uv);
+            let clip = Some((r.0, r.1, r.2 - r.0, r.3 - r.1));
+            let (x, y) = (hit.uv.x.floor() as i32, hit.uv.y.floor() as i32);
+            let color = if self.tool == Tool::Eraser { [0; 4] } else { self.color };
+            let brush = self.brush;
+            self.doc.tex_mut().line(mark.px.0, mark.px.1, x, y, brush, color, clip);
+            self.tex_dirty = true;
+            return;
+        }
+        // Faces diferentes: segue a reta vista pela câmera, passando por cima das quinas.
+        let (a, b) = (mark.pos, hit.pos);
+        let steps = match (view.project(a), view.project(b)) {
+            (Some(sa), Some(sb)) => (sa.distance(sb) / 0.75).ceil().clamp(1.0, 4000.0) as i32,
+            _ => 400,
+        };
+        for i in 0..=steps {
+            if let Some(sp) = view.project(a.lerp(b, i as f32 / steps as f32)) {
+                self.paint_at(view, sp);
+            }
+        }
+    }
+
+    /// Centro do espelho de pintura para um objeto.
+    pub fn sym_center(&self, oi: usize) -> Vec3 {
+        if self.sym_origin {
+            return Vec3::ZERO;
+        }
+        self.doc.objects.get(oi).and_then(|o| o.mesh.bounds()).map_or(Vec3::ZERO, |(lo, hi)| (lo + hi) * 0.5)
+    }
+
     fn paint_at(&mut self, view: &View, pos: Pos2) {
         let (ro, rd) = view.ray(pos);
         let Some((oi, hit)) = self.doc.raycast(ro, rd, self.cull) else { return };
+        self.stamp(oi, &hit);
+        self.last_paint = Some(PaintMark { pos: hit.pos, obj: oi, face: hit.face, px: (hit.uv.x.floor() as i32, hit.uv.y.floor() as i32) });
+        if let Some(axis) = self.symmetry {
+            let c = self.sym_center(oi)[axis];
+            let (mut ro2, mut rd2) = (ro, rd);
+            ro2[axis] = 2.0 * c - ro2[axis];
+            rd2[axis] = -rd2[axis];
+            let other = if self.sym_origin {
+                self.doc.raycast(ro2, rd2, self.cull)
+            } else {
+                self.doc.objects[oi].mesh.raycast(ro2, rd2, self.cull).map(|h| (oi, h))
+            };
+            if let Some((o2, h2)) = other {
+                self.stamp(o2, &h2);
+            }
+        }
+    }
+
+    /// Aplica a ferramenta de pintura atual no ponto atingido.
+    pub fn stamp(&mut self, oi: usize, hit: &Hit) {
         let (x, y) = (hit.uv.x.floor() as i32, hit.uv.y.floor() as i32);
         let face = self.doc.objects[oi].mesh.faces[hit.face].clone();
-        let (lo, hi) = face.uv_bounds();
-        let bx = (lo.x + 0.01).floor() as i32;
-        let by = (lo.y + 0.01).floor() as i32;
-        let clip = (bx, by, ((hi.x - 0.01).ceil() as i32 - bx).max(1), ((hi.y - 0.01).ceil() as i32 - by).max(1));
+        let r = crate::doc::uv_rect(&face.uv);
+        let clip = (r.0, r.1, r.2 - r.0, r.3 - r.1);
         let (color, brush, mode, tool) = (self.color, self.brush, self.fill_mode, self.tool);
         let tex = self.doc.tex_mut();
         match tool {

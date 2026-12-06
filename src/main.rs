@@ -2,6 +2,7 @@
 
 mod app;
 mod camera;
+mod color;
 mod csg;
 mod demo;
 mod doc;

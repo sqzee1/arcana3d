@@ -72,6 +72,35 @@ pub fn face_basis(n: Vec3) -> (Vec3, Vec3) {
     (u, v)
 }
 
+/// Ajuste linear (mínimos quadrados) de pontos 2D locais para UV, em torno das médias.
+/// Devolve as duas colunas da matriz: uv ≈ média_uv + c0·dx + c1·dy.
+pub fn fit_linear(loc: &[Vec2], uv: &[Vec2]) -> Option<(Vec2, Vec2)> {
+    let n = loc.len().min(uv.len());
+    if n < 3 {
+        return None;
+    }
+    let lm = loc[..n].iter().copied().sum::<Vec2>() / n as f32;
+    let um = uv[..n].iter().copied().sum::<Vec2>() / n as f32;
+    let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut bx, mut by) = (Vec2::ZERO, Vec2::ZERO);
+    for i in 0..n {
+        let d = loc[i] - lm;
+        let e = uv[i] - um;
+        sxx += d.x * d.x;
+        sxy += d.x * d.y;
+        syy += d.y * d.y;
+        bx += e * d.x;
+        by += e * d.y;
+    }
+    let det = sxx * syy - sxy * sxy;
+    if det.abs() < 1e-9 * (sxx * syy).max(1e-12) || det.abs() < 1e-12 {
+        return None;
+    }
+    let c0 = (bx * syy - by * sxy) / det;
+    let c1 = (by * sxx - bx * sxy) / det;
+    Some((c0, c1))
+}
+
 impl Mesh {
     pub fn face_normal(&self, f: usize) -> Vec3 {
         let face = &self.faces[f];
@@ -685,6 +714,286 @@ impl Mesh {
         }
         self.faces.push(Face::new(loopv));
         Some(self.faces.len() - 1)
+    }
+
+    /// Ponto 3D da face que corresponde a uma posição na textura (em pixels).
+    pub fn uv_to_pos(&self, fi: usize, uv: Vec2) -> Option<Vec3> {
+        let f = self.faces.get(fi)?;
+        let mut best: Option<(f32, Vec3)> = None;
+        for k in 1..f.v.len().saturating_sub(1) {
+            let (e1, e2) = (f.uv[k] - f.uv[0], f.uv[k + 1] - f.uv[0]);
+            let det = e1.x * e2.y - e1.y * e2.x;
+            if det.abs() < 1e-8 {
+                continue;
+            }
+            let d = uv - f.uv[0];
+            let s = (d.x * e2.y - d.y * e2.x) / det;
+            let t = (e1.x * d.y - e1.y * d.x) / det;
+            // Quanto o ponto está fora do triângulo (0 = dentro).
+            let out = (-s).max(-t).max(s + t - 1.0).max(0.0);
+            let (p0, p1, p2) = (self.verts[f.v[0] as usize], self.verts[f.v[k] as usize], self.verts[f.v[k + 1] as usize]);
+            let pos = p0 + (p1 - p0) * s + (p2 - p0) * t;
+            if best.map_or(true, |b| out < b.0) {
+                best = Some((out, pos));
+            }
+        }
+        best.filter(|b| b.0 < 0.05).map(|b| b.1)
+    }
+
+    /// É um sólido fechado? Aceita junções em T (comuns depois de booleanas):
+    /// toda aresta sem par exato precisa ter outra aresta oposta, colinear, por cima.
+    pub fn is_solid(&self) -> bool {
+        let mut directed: HashSet<(u32, u32)> = HashSet::new();
+        for f in &self.faces {
+            let n = f.v.len();
+            for i in 0..n {
+                directed.insert((f.v[i], f.v[(i + 1) % n]));
+            }
+        }
+        if directed.is_empty() || self.volume() <= 1e-6 {
+            return false;
+        }
+        let open: Vec<(Vec3, Vec3)> =
+            directed.iter().filter(|(a, b)| !directed.contains(&(*b, *a))).map(|(a, b)| (self.verts[*a as usize], self.verts[*b as usize])).collect();
+        open.iter().all(|&(a, b)| {
+            let d = b - a;
+            let len = d.length();
+            if len < 1e-9 {
+                return true;
+            }
+            let dir = d / len;
+            open.iter().any(|&(c, e)| {
+                let od = (e - c).normalize_or_zero();
+                if od.dot(dir) > -0.999 {
+                    return false;
+                }
+                let off = |p: Vec3| ((p - a) - dir * (p - a).dot(dir)).length();
+                if off(c) > 1e-3 || off(e) > 1e-3 {
+                    return false;
+                }
+                let (t0, t1) = ((c - a).dot(dir), (e - a).dot(dir));
+                t0.max(t1) > 1e-4 && t0.min(t1) < len - 1e-4
+            })
+        })
+    }
+
+    /// Tenta fundir a face `fj` na face `fi` pela aresta `i` de `fi` (e pelas arestas
+    /// vizinhas que as duas também compartilham). Só funde se forem coplanares, o
+    /// resultado for convexo e, com `check_uv`, a textura continuar igual.
+    fn try_merge(&self, fi: usize, i: usize, fj: usize, uses: &[u32], check_uv: bool) -> Option<Face> {
+        let (f, g) = (&self.faces[fi], &self.faces[fj]);
+        let (n, m) = (f.v.len(), g.v.len());
+        let (a, b) = (f.v[i], f.v[(i + 1) % n]);
+        let j = (0..m).find(|&j| g.v[j] == b && g.v[(j + 1) % m] == a)?;
+        // A emenda pode ter vários segmentos seguidos: estende para os dois lados.
+        let max_len = n.min(m).checked_sub(2).filter(|l| *l >= 1)?;
+        let (mut fwd, mut back) = (0usize, 0usize);
+        while 1 + fwd + back < max_len && f.v[(i + 2 + fwd) % n] == g.v[(j + m - 1 - fwd) % m] {
+            fwd += 1;
+        }
+        while 1 + fwd + back < max_len && f.v[(i + n - 1 - back) % n] == g.v[(j + 2 + back) % m] {
+            back += 1;
+        }
+        let len = 1 + fwd + back;
+        let s = (i + n - back) % n; // início da emenda em f
+        let e = (i + 1 + fwd) % n; // fim da emenda em f
+        let gs = (j + 1 + back) % m; // onde o início da emenda aparece em g
+        let chain: Vec<u32> = (0..=len).map(|k| f.v[(s + k) % n]).collect();
+        // Vértices do meio da emenda somem: só pode se ninguém mais precisar deles.
+        if chain[1..len].iter().any(|v| uses[*v as usize] != 2) {
+            return None;
+        }
+        if g.v.iter().any(|x| !chain.contains(x) && f.v.contains(x)) {
+            return None;
+        }
+        let nf = self.face_normal(fi);
+        if nf.dot(self.face_normal(fj)) < 1.0 - 1e-5 {
+            return None;
+        }
+        let pa = self.verts[a as usize];
+        if g.v.iter().any(|&x| (self.verts[x as usize] - pa).dot(nf).abs() > 1e-4) {
+            return None;
+        }
+        if check_uv {
+            if (0..=len).any(|k| (f.uv[(s + k) % n] - g.uv[(gs + m - k) % m]).length() > 0.02) {
+                return None;
+            }
+            // As duas faces precisam usar o mesmo mapeamento (afim) de textura.
+            let x = (self.verts[b as usize] - pa).normalize_or_zero();
+            let y = nf.cross(x);
+            let local = |v: u32| {
+                let d = self.verts[v as usize] - pa;
+                Vec2::new(d.dot(x), d.dot(y))
+            };
+            let loc: Vec<Vec2> = f.v.iter().map(|v| local(*v)).collect();
+            let (c0, c1) = fit_linear(&loc, &f.uv)?;
+            let lm = loc.iter().copied().sum::<Vec2>() / n as f32;
+            let um = f.uv.iter().copied().sum::<Vec2>() / n as f32;
+            let map = |l: Vec2| um + c0 * (l.x - lm.x) + c1 * (l.y - lm.y);
+            if f.v.iter().zip(&f.uv).chain(g.v.iter().zip(&g.uv)).any(|(v, uv)| (map(local(*v)) - *uv).length() > 0.05) {
+                return None;
+            }
+        }
+        let total = n + m - 2 * len;
+        let mut v = Vec::with_capacity(total);
+        let mut uv = Vec::with_capacity(total);
+        for t in 0..=(n - len) {
+            let k = (e + t) % n;
+            v.push(f.v[k]);
+            uv.push(f.uv[k]);
+        }
+        for t in 1..(m - len) {
+            let k = (gs + t) % m;
+            v.push(g.v[k]);
+            uv.push(g.uv[k]);
+        }
+        let (end_a, end_b) = (chain[0], chain[len]);
+        let len = v.len();
+        let mut out = Face { v: Vec::with_capacity(len), uv: Vec::with_capacity(len) };
+        for k in 0..len {
+            let prev = self.verts[v[(k + len - 1) % len] as usize];
+            let cur = self.verts[v[k] as usize];
+            let next = self.verts[v[(k + 1) % len] as usize];
+            let (e0, e1) = (cur - prev, next - cur);
+            let c = e0.cross(e1).dot(nf);
+            let tol = 1e-5 * (e0.length() * e1.length()).max(1e-9);
+            if c < -tol {
+                return None;
+            }
+            if c <= tol {
+                if e0.dot(e1) < 0.0 {
+                    return None;
+                }
+                // Vértice no meio de uma reta: sai, a não ser que outra face precise dele.
+                let own = if v[k] == end_a || v[k] == end_b { 2 } else { 1 };
+                if uses[v[k] as usize] <= own {
+                    continue;
+                }
+            }
+            out.v.push(v[k]);
+            out.uv.push(uv[k]);
+        }
+        (out.v.len() >= 3).then_some(out)
+    }
+
+    /// Remove vértices que ficaram no meio de uma reta em todas as faces que os usam
+    /// (sem mudar forma nem textura). `skip_uv[face]` dispensa a checagem de textura.
+    fn dissolve_collinear(&mut self, skip_uv: &[bool]) -> usize {
+        let mut by_vert: Vec<Vec<usize>> = vec![Vec::new(); self.verts.len()];
+        for (fi, f) in self.faces.iter().enumerate() {
+            for v in &f.v {
+                by_vert[*v as usize].push(fi);
+            }
+        }
+        let mut removed = 0;
+        for v in 0..self.verts.len() as u32 {
+            let fs = &by_vert[v as usize];
+            if fs.is_empty() {
+                continue;
+            }
+            let ok = fs.iter().all(|&fi| {
+                let f = &self.faces[fi];
+                let n = f.v.len();
+                if n <= 3 || f.v.iter().filter(|x| **x == v).count() != 1 {
+                    return false;
+                }
+                let k = f.v.iter().position(|x| *x == v).unwrap();
+                let (kp, kn) = ((k + n - 1) % n, (k + 1) % n);
+                let (e0, e1) = (self.verts[v as usize] - self.verts[f.v[kp] as usize], self.verts[f.v[kn] as usize] - self.verts[v as usize]);
+                let (l0, l1) = (e0.length(), e1.length());
+                if l0 * l1 < 1e-12 || e0.dot(e1) <= 0.0 || e0.cross(e1).length() > 1e-5 * l0 * l1 {
+                    return false;
+                }
+                skip_uv.get(fi).copied().unwrap_or(false) || (f.uv[kp].lerp(f.uv[kn], l0 / (l0 + l1)) - f.uv[k]).length() < 0.03
+            });
+            if ok {
+                for &fi in fs {
+                    let f = &mut self.faces[fi];
+                    if let Some(k) = f.v.iter().position(|x| *x == v) {
+                        f.v.remove(k);
+                        f.uv.remove(k);
+                    }
+                }
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Funde faces vizinhas coplanares que compartilham a mesma textura contínua.
+    /// Retorna quantas faces foram eliminadas.
+    pub fn merge_coplanar(&mut self) -> usize {
+        let before = self.faces.len();
+        self.merge_groups(true);
+        before - self.faces.len()
+    }
+
+    /// Funde faces vizinhas coplanares cujo contorno unido continua convexo.
+    /// Com `check_uv`, só funde quando a textura é contínua entre as duas; sem ele,
+    /// funde pela geometria e quem chama precisa refazer a UV das faces fundidas.
+    /// Devolve, para cada face resultante, os índices das faces originais que a formaram.
+    pub fn merge_groups(&mut self, check_uv: bool) -> Vec<Vec<usize>> {
+        let mut groups: Vec<Vec<usize>> = (0..self.faces.len()).map(|i| vec![i]).collect();
+        let mut merged = false;
+        loop {
+            let mut uses = vec![0u32; self.verts.len()];
+            let mut directed: HashMap<(u32, u32), usize> = HashMap::new();
+            for (fi, f) in self.faces.iter().enumerate() {
+                let n = f.v.len();
+                for i in 0..n {
+                    uses[f.v[i] as usize] += 1;
+                    directed.insert((f.v[i], f.v[(i + 1) % n]), fi);
+                }
+            }
+            let mut any = false;
+            // `removed`: face absorvida por outra. `touched`: mudou nesta passada,
+            // então os índices de aresta do mapa não valem mais para ela.
+            let mut removed = vec![false; self.faces.len()];
+            let mut touched = vec![false; self.faces.len()];
+            for fi in 0..self.faces.len() {
+                if removed[fi] || touched[fi] {
+                    continue;
+                }
+                let n = self.faces[fi].v.len();
+                for i in 0..n {
+                    let (a, b) = (self.faces[fi].v[i], self.faces[fi].v[(i + 1) % n]);
+                    let Some(&fj) = directed.get(&(b, a)) else { continue };
+                    if fj == fi || removed[fj] || touched[fj] {
+                        continue;
+                    }
+                    if let Some(face) = self.try_merge(fi, i, fj, &uses, check_uv) {
+                        self.faces[fi] = face;
+                        let other = std::mem::take(&mut groups[fj]);
+                        groups[fi].extend(other);
+                        removed[fj] = true;
+                        touched[fi] = true;
+                        any = true;
+                        break;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
+            merged = true;
+            let mut k = 0;
+            self.faces.retain(|_| {
+                let keep = !removed[k];
+                k += 1;
+                keep
+            });
+            let mut k = 0;
+            groups.retain(|_| {
+                let keep = !removed[k];
+                k += 1;
+                keep
+            });
+        }
+        let skip: Vec<bool> = groups.iter().map(|g| !check_uv && g.len() > 1).collect();
+        if self.dissolve_collinear(&skip) > 0 || merged {
+            self.compact();
+        }
+        groups
     }
 
     /// Toda aresta é compartilhada por exatamente duas faces em sentidos opostos?

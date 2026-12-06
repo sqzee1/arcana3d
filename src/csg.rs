@@ -260,10 +260,43 @@ fn simplify_convex(v: Vec<Vert>, n: DVec3) -> Option<Vec<Vert>> {
     }
 }
 
+type Bounds = (DVec3, DVec3);
+
+fn bounds(polys: &[Poly]) -> Bounds {
+    let mut lo = DVec3::splat(f64::MAX);
+    let mut hi = DVec3::splat(f64::MIN);
+    for p in polys {
+        for v in &p.v {
+            lo = lo.min(v.p);
+            hi = hi.max(v.p);
+        }
+    }
+    (lo, hi)
+}
+
+fn outside(p: &Poly, b: &Bounds) -> bool {
+    let mut lo = DVec3::splat(f64::MAX);
+    let mut hi = DVec3::splat(f64::MIN);
+    for v in &p.v {
+        lo = lo.min(v.p);
+        hi = hi.max(v.p);
+    }
+    let m = 1e-4;
+    lo.x > b.1.x + m || lo.y > b.1.y + m || lo.z > b.1.z + m || hi.x < b.0.x - m || hi.y < b.0.y - m || hi.z < b.0.z - m
+}
+
 /// Recorta uma lista de faces contra a árvore, evitando fragmentação desnecessária.
-fn clip_list(tree: &Node, input: Vec<Poly>) -> Vec<Poly> {
+/// `other` é a caixa do sólido da árvore: faces totalmente fora dela nem entram na
+/// árvore — são mantidas (`keep_outside`) ou descartadas direto.
+fn clip_list(tree: &Node, input: Vec<Poly>, other: &Bounds, keep_outside: bool) -> Vec<Poly> {
     let mut out = Vec::new();
     for p in input {
+        if outside(&p, other) {
+            if keep_outside {
+                out.push(p);
+            }
+            continue;
+        }
         let area = p.area();
         let frags = tree.clip(vec![p.clone()]);
         if frags.is_empty() {
@@ -327,28 +360,29 @@ fn to_mesh(polys: Vec<Poly>) -> Mesh {
 pub fn boolean(a: &Mesh, b: &Mesh, op: BoolOp) -> Mesh {
     let pa = to_polys(a);
     let pb = to_polys(b);
+    let (ba, bb) = (bounds(&pa), bounds(&pb));
     let mut ta = Node::build(pa.clone());
     let mut tb = Node::build(pb.clone());
     let result = match op {
         BoolOp::Union => {
-            let a1 = clip_list(&tb, pa);
-            let b1 = clip_list(&ta, pb);
-            let b2 = flipped(clip_list(&ta, flipped(b1)));
+            let a1 = clip_list(&tb, pa, &bb, true);
+            let b1 = clip_list(&ta, pb, &ba, true);
+            let b2 = flipped(clip_list(&ta, flipped(b1), &ba, true));
             [a1, b2].concat()
         }
         BoolOp::Subtract => {
             ta.invert();
-            let a1 = flipped(clip_list(&tb, flipped(pa)));
-            let b1 = clip_list(&ta, pb);
-            let b2 = clip_list(&ta, flipped(b1));
+            let a1 = flipped(clip_list(&tb, flipped(pa), &bb, true));
+            let b1 = clip_list(&ta, pb, &ba, false);
+            let b2 = clip_list(&ta, flipped(b1), &ba, false);
             [a1, b2].concat()
         }
         BoolOp::Intersect => {
             ta.invert();
             tb.invert();
-            let a1 = flipped(clip_list(&tb, flipped(pa)));
-            let b1 = clip_list(&ta, pb);
-            let b2 = flipped(clip_list(&ta, flipped(b1)));
+            let a1 = flipped(clip_list(&tb, flipped(pa), &bb, false));
+            let b1 = clip_list(&ta, pb, &ba, false);
+            let b2 = flipped(clip_list(&ta, flipped(b1), &ba, false));
             [a1, b2].concat()
         }
     };
