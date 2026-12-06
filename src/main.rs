@@ -1,4 +1,6 @@
 //! Arcana 3D — low-poly 3D editor with pixel-art painting.
+// No console window on Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[macro_use]
 mod i18n;

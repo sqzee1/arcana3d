@@ -7,15 +7,32 @@ piece of the texture and "stamp" quads into 3D space.
 
 ![Example scene](docs/exemplo.png)
 
-## Running
+## Download
+
+Ready-made builds for Windows, macOS and Linux are on the
+[Releases page](https://github.com/sqzee1/arcana3d/releases/latest):
+
+| System | File | How to open |
+| --- | --- | --- |
+| Windows 10/11 | `arcana3d-windows-x86_64.exe` | run it; there is nothing to install |
+| macOS 11+ (Apple Silicon and Intel) | `arcana3d-macos-universal.zip` | unzip and drag **Arcana 3D** to Applications |
+| Linux (x86_64) | `arcana3d-linux-x86_64.tar.gz` | extract and run `./arcana3d` |
+
+The builds are not signed. On Windows, SmartScreen may ask for confirmation:
+click *More info → Run anyway*. On macOS, the first time, right-click the app,
+choose *Open* and confirm (or run `xattr -cr "/Applications/Arcana 3D.app"`).
+
+## Building from source
 
 ```sh
 cargo run --release
 ```
 
-The executable ends up in `target/release/arcana3d`.
+The executable ends up in `target/release/arcana3d` (`arcana3d.exe` on Windows).
+It runs on Windows (DirectX 12/Vulkan), macOS (Metal) and Linux (Vulkan/OpenGL).
+Pushing a `v*` tag makes GitHub Actions build all three systems and publish a release.
 
-To install it into the application menu (binary in `~/.local/bin`, icon and
+On Linux, to install it into the application menu (binary in `~/.local/bin`, icon and
 `.desktop` launcher in `~/.local/share`):
 
 ```sh
@@ -87,7 +104,7 @@ themes: **Blender Dark** (default), **Blender Graphite**, **Midnight**,
 **Arcana** and **Forest**. *View → Interface size* adjusts the scale. The
 interface has a tool strip with icons, panels in collapsible cards and floating
 bars in the viewport. Theme, scale, fly speed, language and other preferences
-are saved in `~/.config/arcana3d/settings.json`.
+are saved in `~/.config/arcana3d/settings.json` (`%APPDATA%\arcana3d\settings.json` on Windows).
 
 The interface is in English by default. Brazilian Portuguese can be chosen in
 *View → Language* (*Português (Brasil)*); the change applies immediately and is

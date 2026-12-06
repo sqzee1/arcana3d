@@ -343,13 +343,22 @@ fn post(body: &str) -> std::io::Result<(u16, String)> {
 
 fn launch_app() {
     if let Ok(exe) = std::env::current_exe() {
-        use std::os::unix::process::CommandExt;
-        let _ = std::process::Command::new(exe)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0)
-            .spawn();
+        let mut cmd = std::process::Command::new(exe);
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        // Detach the app so it keeps running when the AI client stops the bridge.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        }
+        let _ = cmd.spawn();
     }
 }
 
