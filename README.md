@@ -1,138 +1,144 @@
 # Arcana 3D
 
-Editor 3D low poly com pintura em pixel art, escrito em Rust (egui + wgpu).
-Modela com formas simples, junta as peças de forma limpa e pinta pixel a pixel
-direto no modelo ou na textura. Também trabalha com tiles: você escolhe um
-pedaço da textura e "carimba" quads no espaço 3D.
+Low-poly 3D editor with pixel-art painting, written in Rust (egui + wgpu).
+Model with simple shapes, join the pieces cleanly and paint pixel by pixel
+directly on the model or on the texture. It also works with tiles: pick a
+piece of the texture and "stamp" quads into 3D space.
 
-![Cena de exemplo](docs/exemplo.png)
+![Example scene](docs/exemplo.png)
 
-## Rodar
+## Running
 
 ```sh
 cargo run --release
 ```
 
-O executável fica em `target/release/arcana3d`.
+The executable ends up in `target/release/arcana3d`.
 
-Para instalar no menu de aplicativos (binário em `~/.local/bin`, ícone e
-atalho `.desktop` em `~/.local/share`):
+To install it into the application menu (binary in `~/.local/bin`, icon and
+`.desktop` launcher in `~/.local/share`):
 
 ```sh
 ./install.sh
 ```
 
-## O que dá para fazer
+## What you can do
 
-- **Formas**: cubo, plano, rampa, pirâmide, cilindro, cone, esfera, toro e escada
-  (menu *Adicionar*, com tamanho e número de lados).
-- **Edição de malha**: selecionar por objeto, face, aresta ou vértice; mover,
-  girar e escalar com gizmo e encaixe na grade; extrudir faces e arestas, inset,
-  subdividir, triangular, extrudir com escala na ponta (afinar ou alargar), dividir aresta, conectar vértices, criar face,
-  mesclar vértices, inverter normais, espelhar, separar e duplicar.
-- **Junções**: *Unir objetos* funde de verdade os sólidos que se tocam ou se
-  atravessam (o que ficou por dentro some), solda as emendas, funde as faces
-  vizinhas no mesmo plano e descarta vértices sobrando — levando a pintura
-  junto. *Otimizar* faz essa limpeza em qualquer malha, *Espelhar cópia* cria a
-  outra metade de um modelo e as booleanas (*União*, *Subtrair*, *Interseção*)
-  continuam disponíveis à parte.
-- **Tamanho do pixel travado**: ao esticar ou escalar, a face ganha pixels novos
-  (na cor predominante dela) em vez de esticar a pintura; o padrão é definido em
-  *Textura*, "Pixels por unidade" (16 px por unidade). Dá para desligar em
-  "Manter tamanho do pixel".
-- **Pixel art**: pincel, borracha (pixel transparente vira recorte), balde e
-  conta-gotas, tanto no modelo 3D quanto no editor de textura. Shift+clique
-  traça uma linha reta desde o último pixel (como no Aseprite), o espelho X/Y/Z
-  pinta os dois lados do modelo ao mesmo tempo, e o painel de cor mostra uma
-  rampa de sombras e luzes da cor escolhida, tons vizinhos e as últimas cores
-  usadas. Cada face nova ganha um retângulo próprio no atlas, a textura cresce
-  sozinha quando precisa e arte pintada à mão no atlas nunca é sobrescrita.
-- **Tiles**: importe um tileset PNG (*Textura → Importar PNG*), arraste na
-  textura para escolher o tile e clique no plano de trabalho para colocar quads,
-  ou use *Tile na face* para aplicar o tile em faces existentes.
-- **Arquivos**: projeto `.a3d` (malha + textura), exportação para OBJ + PNG e
-  glTF binário (`.glb`, com filtro nearest e recorte por alfa), importação de OBJ.
+- **Shapes**: cube, plane, wedge, pyramid, cylinder, cone, sphere, torus and stairs
+  (*Add* menu, with size and number of sides).
+- **Mesh editing**: select by object, face, edge or vertex; move, rotate and
+  scale with a gizmo and grid snapping; extrude faces and edges, inset,
+  subdivide, triangulate, extrude with scaling at the tip (taper or widen), split edge, connect vertices, create face,
+  merge vertices, flip normals, mirror, separate and duplicate.
+- **Joining**: *Join objects* truly fuses solids that touch or intersect
+  (whatever ends up inside disappears), welds the seams, merges neighbouring
+  faces that lie in the same plane and discards leftover vertices — carrying the
+  painting along. *Optimize* does that cleanup on any mesh, *Mirror copy* creates
+  the other half of a model, and the booleans (*Union*, *Subtract*, *Intersect*)
+  are still available separately.
+- **Locked pixel size**: when stretching or scaling, the face gains new pixels
+  (in its predominant color) instead of stretching the painting; the default is
+  set in *Texture*, "Pixels per unit" (16 px per unit). It can be turned off with
+  "Keep pixel size".
+- **Pixel art**: brush, eraser (a transparent pixel becomes a cutout), bucket and
+  eyedropper, both on the 3D model and in the texture editor. Shift+click
+  draws a straight line from the last pixel (like in Aseprite), the X/Y/Z mirror
+  paints both sides of the model at once, and the color panel shows a ramp of
+  shadows and highlights for the chosen color, neighbouring hues and the most
+  recently used colors. Every new face gets its own rectangle in the atlas, the
+  texture grows on its own when needed, and art painted by hand in the atlas is
+  never overwritten.
+- **Tiles**: import a PNG tileset (*Texture → Import PNG*), drag on the
+  texture to pick the tile and click on the work plane to place quads,
+  or use *Tile on face* to apply the tile to existing faces.
+- **Files**: `.a3d` project (mesh + texture), export to OBJ + PNG and
+  binary glTF (`.glb`, with nearest filtering and alpha cutout), OBJ import.
 
-## IA conectada (MCP)
+## Connected AI (MCP)
 
-O Arcana 3D tem um servidor [MCP](https://modelcontextprotocol.io) embutido, então
-uma IA pode modelar e pintar direto no editor enquanto você assiste (tudo vai
-para o histórico, Ctrl+Z desfaz). O servidor só aceita conexões deste
-computador e fica em `http://127.0.0.1:7340/mcp`. Para trocar a porta, use
+Arcana 3D has a built-in [MCP](https://modelcontextprotocol.io) server, so
+an AI can model and paint directly in the editor while you watch (everything goes
+into the history, Ctrl+Z undoes it). The server only accepts connections from this
+computer and listens on `http://127.0.0.1:7340/mcp`. To change the port, use
 `ARCANA_MCP_PORT`.
 
 - **Claude Code**: `claude mcp add arcana3d -- ~/.local/bin/arcana3d mcp`.
-  O comando `arcana3d mcp` faz a ponte por stdio e abre o editor se ele
-  estiver fechado.
-- **Clientes com Streamable HTTP**: apontar para `http://127.0.0.1:7340/mcp`.
-- **Arquivo de configuração**: `{"mcpServers": {"arcana3d": {"command": "arcana3d", "args": ["mcp"]}}}`.
+  The `arcana3d mcp` command bridges over stdio and opens the editor if it
+  is closed.
+- **Streamable HTTP clients**: point them at `http://127.0.0.1:7340/mcp`.
+- **Configuration file**: `{"mcpServers": {"arcana3d": {"command": "arcana3d", "args": ["mcp"]}}}`.
 
-Ferramentas disponíveis:
+Available tools:
 
-| Grupo | Ferramentas |
+| Group | Tools |
 | --- | --- |
-| Cena | `get_scene`, `new_scene` |
-| Modelagem | `add_shape`, `create_mesh`, `transform`, `extrude` (com escala da ponta), `mesh_op`, `boolean`, `join`, `mirror_copy`, `object_op` |
-| Pintura | `face_info`, `paint_faces`, `paint_pixels` (pixel art em linhas de texto com paleta) |
-| Checagem e outros | `screenshot` (imagem do viewport), `settings`, `history`, `file` |
+| Scene | `get_scene`, `new_scene` |
+| Modeling | `add_shape`, `create_mesh`, `transform`, `extrude` (with tip scale), `mesh_op`, `boolean`, `join`, `mirror_copy`, `object_op` |
+| Painting | `face_info`, `paint_faces`, `paint_pixels` (pixel art as lines of text with a palette) |
+| Checking and other | `screenshot` (image of the viewport), `settings`, `history`, `file` |
 
-O mesmo servidor aparece em *Ajuda → Conectar uma IA (MCP)* e no indicador
-"IA conectável" no canto da barra de menus.
+The same server shows up in *Help → Connect an AI (MCP)* and in the
+"AI connectable" indicator in the corner of the menu bar.
 
-## Temas e interface
+## Themes and interface
 
-Em *Ver → Tema* (ou no seletor no canto da barra de menus) há cinco temas
-escuros: **Blender Escuro** (padrão), **Blender Grafite**, **Meia-noite**,
-**Arcana** e **Floresta**. Em *Ver → Tamanho da interface* dá para ajustar a
-escala. A interface tem faixa de ferramentas com ícones, painéis em cartões
-recolhíveis e barras flutuantes no viewport. Tema, escala, velocidade do voo e
-preferências ficam salvos em `~/.config/arcana3d/settings.json`.
+*View → Theme* (or the selector in the corner of the menu bar) offers five dark
+themes: **Blender Dark** (default), **Blender Graphite**, **Midnight**,
+**Arcana** and **Forest**. *View → Interface size* adjusts the scale. The
+interface has a tool strip with icons, panels in collapsible cards and floating
+bars in the viewport. Theme, scale, fly speed, language and other preferences
+are saved in `~/.config/arcana3d/settings.json`.
 
-## Atalhos
+The interface is in English by default. Brazilian Portuguese can be chosen in
+*View → Language* (*Português (Brasil)*); the change applies immediately and is
+remembered.
 
-| Grupo | Teclas |
+## Shortcuts
+
+| Group | Keys |
 | --- | --- |
-| Câmera | W A S D voa · Q / E desce / sobe · Shift devagar · botão direito olha em volta (e com a roda muda a velocidade) · Alt+direito orbita · meio (ou Shift+direito) arrasta a vista · roda dá zoom · F foca na seleção |
-| Ferramentas | C selecionar · G mover · R girar · L escalar (ou Ctrl+1 a 4, como no Roblox Studio) · B pincel · O borracha · K balde · I conta-gotas · T tile · U tile na face |
-| Seleção | 1 objeto · 2 face · 3 aresta · 4 vértice · Shift soma · arrastar = caixa · Ctrl+A tudo · Esc limpa |
-| Mover | setas: um passo de grade · PgUp/PgDn sobe/desce · Ctrl+R gira 90° · Ctrl+T tomba 90° · Ctrl+D duplica |
-| Malha | Ctrl+E extrudir · Ctrl+Shift+E extrudir e escalar · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar |
-| Pintura | Shift+clique linha reta · Alt+clique captura a cor · X troca as cores · [ ] tamanho do pincel · , e . tom mais escuro / mais claro |
-| Tiles | Z gira · V espelha · Tab troca o eixo do plano · PgUp/PgDn move o plano · Alt+clique leva o plano à face · Ctrl+clique apaga |
-| Geral | Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Ctrl+S salvar · Ctrl+O abrir · Ctrl+N novo |
+| Camera | W A S D fly · Q / E down / up · Shift slow · right button looks around (and the wheel changes the speed) · Alt+right orbits · middle (or Shift+right) pans the view · wheel zooms · F frames the selection |
+| Tools | C select · G move · R rotate · L scale (or Ctrl+1 to 4, like in Roblox Studio) · B brush · O eraser · K bucket · I eyedropper · T tile · U tile on face |
+| Selection | 1 object · 2 face · 3 edge · 4 vertex · Shift adds · drag = box · Ctrl+A all · Esc clears |
+| Move | arrows: one grid step · PgUp/PgDn up/down · Ctrl+R rotates 90° · Ctrl+T tips over 90° · Ctrl+D duplicates |
+| Mesh | Ctrl+E extrude · Ctrl+Shift+E extrude and scale · Ctrl+F create face · M merge · J connect · N flip · P separate · Ctrl+J join · Ctrl+M optimize · Del delete |
+| Painting | Shift+click straight line · Alt+click picks the color · X swaps the colors · [ ] brush size · , and . darker / lighter shade |
+| Tiles | Z rotates · V mirrors · Tab changes the plane axis · PgUp/PgDn moves the plane · Alt+click brings the plane to the face · Ctrl+click deletes |
+| General | Ctrl+Z undo · Ctrl+Shift+Z redo · Ctrl+S save · Ctrl+O open · Ctrl+N new |
 
-## Desenvolvimento
+## Development
 
 ```sh
-cargo test --release  # malha, booleanas, UV, trava de pixel, união otimizada, pintura, arquivos
+cargo test --release  # mesh, booleans, UV, pixel lock, optimized join, painting, files
 ```
 
-Para conferir a interface sem usar o mouse, o app aceita um roteiro por
-variáveis de ambiente e salva uma captura de tela ao final:
+To check the interface without using the mouse, the app accepts a script
+through environment variables and saves a screenshot at the end:
 
 ```sh
 ARCANA_SHOT=/tmp/tela.png ARCANA_SCRIPT="demo,tool:b" ./target/release/arcana3d
 ```
 
-`ARCANA_SCRIPT` roda ações no início (`demo`, `add:cube`, `mode:face`,
-`op:extrude`…) e `ARCANA_INPUT` injeta eventos, um por quadro
-(`m:x,y` move o ponteiro, `d`/`u` aperta/solta, `k:G` tecla, `kd:W`/`ku:W`
-segura/solta uma tecla, `mod:ctrl`, `s:op:join` roda uma ação do roteiro).
+`ARCANA_SCRIPT` runs actions at startup (`demo`, `add:cube`, `mode:face`,
+`op:extrude`…) and `ARCANA_INPUT` injects events, one per frame
+(`m:x,y` moves the pointer, `d`/`u` presses/releases, `k:G` key, `kd:W`/`ku:W`
+holds/releases a key, `mod:ctrl`, `s:op:join` runs a script action).
 
-## Organização do código
+## Code layout
 
-| Arquivo | Conteúdo |
+| File | Contents |
 | --- | --- |
-| `src/mesh.rs` | malha poligonal e operações (extrusão, solda, subdivisão…) |
-| `src/csg.rs` | booleanas por árvore BSP, com UV preservada |
-| `src/primitives.rs` | geradores das formas básicas |
-| `src/texture.rs` | imagem do atlas, ferramentas de pintura, ocupação do atlas |
-| `src/doc.rs` | documento, UV automática, trava de tamanho do pixel, otimização de malha, seleção e histórico |
-| `src/color.rs` | rampa de sombra/luz e tons vizinhos |
-| `src/io.rs` | projeto `.a3d`, OBJ e glTF |
-| `src/render.rs` | renderizador wgpu (fora da tela, MSAA) |
-| `src/viewport.rs` | viewport 3D: câmera, gizmos, pintura 3D, tiles |
-| `src/texedit.rs` | editor 2D da textura |
-| `src/app.rs`, `src/ops.rs` | janela, menus, painéis, atalhos e comandos |
-| `src/theme.rs`, `src/ui.rs` | temas, preferências salvas, cartões e ícones da interface |
-| `src/mcp.rs`, `src/tools.rs` | servidor MCP (HTTP e ponte stdio) e as ferramentas da IA |
+| `src/mesh.rs` | polygon mesh and operations (extrusion, welding, subdivision…) |
+| `src/csg.rs` | BSP-tree booleans, with preserved UVs |
+| `src/primitives.rs` | generators for the basic shapes |
+| `src/texture.rs` | atlas image, painting tools, atlas occupancy |
+| `src/doc.rs` | document, automatic UVs, pixel size lock, mesh optimization, selection and history |
+| `src/color.rs` | shadow/highlight ramp and neighbouring hues |
+| `src/io.rs` | `.a3d` project, OBJ and glTF |
+| `src/render.rs` | wgpu renderer (offscreen, MSAA) |
+| `src/viewport.rs` | 3D viewport: camera, gizmos, 3D painting, tiles |
+| `src/texedit.rs` | 2D texture editor |
+| `src/app.rs`, `src/ops.rs` | window, menus, panels, shortcuts and commands |
+| `src/theme.rs`, `src/ui.rs` | themes, saved preferences, interface cards and icons |
+| `src/i18n.rs` | interface language (English / Brazilian Portuguese) |
+| `src/mcp.rs`, `src/tools.rs` | MCP server (HTTP and stdio bridge) and the AI tools |
