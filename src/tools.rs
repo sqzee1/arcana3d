@@ -19,6 +19,8 @@ pub struct PendingShot {
     pub job: Job,
     pub wait: u32,
     pub restore_wire: Option<bool>,
+    /// Seleção escondida durante a captura (contorno e gizmo não aparecem na foto).
+    pub restore_sel: (crate::doc::Selection, Option<usize>),
 }
 
 const SIDES: [(&str, Vec3); 6] = [
@@ -183,11 +185,11 @@ impl App {
         for job in jobs {
             if job.tool == "screenshot" {
                 match self.prepare_screenshot(&job.args) {
-                    Ok(restore_wire) => {
+                    Ok((restore_wire, restore_sel)) => {
                         if let Some(old) = self.pending_shot.take() {
                             let _ = old.job.reply.send(ToolOut::err("substituído por outra captura"));
                         }
-                        self.pending_shot = Some(PendingShot { job, wait: 3, restore_wire });
+                        self.pending_shot = Some(PendingShot { job, wait: 3, restore_wire, restore_sel });
                     }
                     Err(e) => {
                         let _ = job.reply.send(ToolOut::err(e));
@@ -204,7 +206,8 @@ impl App {
         }
     }
 
-    fn prepare_screenshot(&mut self, args: &Value) -> R<Option<bool>> {
+    fn prepare_screenshot(&mut self, args: &Value) -> R<(Option<bool>, (crate::doc::Selection, Option<usize>))> {
+        let saved = (self.sel.clone(), self.primary);
         let view = args.get("view").and_then(|v| v.as_str()).unwrap_or("iso");
         let (yaw, pitch) = match view {
             "current" => (self.cam.yaw, self.cam.pitch),
@@ -235,7 +238,9 @@ impl App {
             restore = Some(self.show_wire);
             self.show_wire = w;
         }
-        Ok(restore)
+        self.sel.clear();
+        self.primary = None;
+        Ok((restore, saved))
     }
 
     pub fn run_tool(&mut self, tool: &str, a: &Value) -> R<String> {
@@ -624,6 +629,8 @@ impl App {
         });
         let Some(img) = image else { return false };
         let p = self.pending_shot.take().unwrap();
+        (self.sel, self.primary) = p.restore_sel;
+        self.sel.sanitize(&self.doc);
         if let Some(w) = p.restore_wire {
             self.show_wire = w;
         }

@@ -319,8 +319,9 @@ impl Document {
             }
             let mut scale = ppu;
             let ext = (hi - lo).max_element() * scale;
-            if ext > 256.0 {
-                scale *= 256.0 / ext;
+            // Só reduz a densidade em faces enormes (mais de 64 unidades a 16 px).
+            if ext > 1024.0 {
+                scale *= 1024.0 / ext;
             }
             let w = (((hi.x - lo.x) * scale - 0.01).ceil() as i32).max(1) as u32;
             let h = (((hi.y - lo.y) * scale - 0.01).ceil() as i32).max(1) as u32;
