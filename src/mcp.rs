@@ -1,10 +1,10 @@
-//! Servidor MCP (Model Context Protocol): deixa uma IA criar, editar e pintar
-//! modelos no Arcana 3D aberto.
+//! MCP (Model Context Protocol) server: lets an AI create, edit and paint
+//! models in the running Arcana 3D.
 //!
-//! - O app escuta em HTTP local (`http://127.0.0.1:7340/mcp`, transporte
-//!   "Streamable HTTP" respondendo em JSON).
-//! - `arcana3d mcp` é uma ponte stdio para clientes que só falam stdio: repassa
-//!   cada mensagem para o app e abre o app se ele ainda não estiver aberto.
+//! - The app listens on local HTTP (`http://127.0.0.1:7340/mcp`, "Streamable
+//!   HTTP" transport answering in JSON).
+//! - `arcana3d mcp` is a stdio bridge for clients that only speak stdio: it
+//!   forwards each message to the app and launches the app if it is not open yet.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -23,7 +23,7 @@ pub fn url() -> String {
     format!("http://127.0.0.1:{}/mcp", port())
 }
 
-/// Resultado de uma ferramenta.
+/// Result of a tool.
 pub struct ToolOut {
     pub text: String,
     pub image_png: Option<Vec<u8>>,
@@ -39,37 +39,37 @@ impl ToolOut {
     }
 }
 
-/// Pedido de ferramenta enviado da thread do servidor para a interface.
+/// Tool request sent from the server thread to the interface.
 pub struct Job {
     pub tool: String,
     pub args: Value,
     pub reply: Sender<ToolOut>,
 }
 
-/// Servidor rodando dentro do app.
+/// Server running inside the app.
 pub struct Server {
     pub jobs: Receiver<Job>,
     pub error: Option<String>,
 }
 
-const INSTRUCTIONS: &str = "Arcana 3D é um editor 3D low poly com textura em pixel art. \
-Coordenadas: Y para cima, 1 unidade = 1 bloco; a grade padrão é de 1/4. Cada face tem seu \
-próprio retângulo na textura, com densidade fixa de pixels por unidade (padrão 16 px). \
-Fluxo sugerido: get_scene -> add_shape/create_mesh -> transform/extrude/boolean/join -> \
-paint_faces (cor base com sombreado) -> face_info + paint_pixels (detalhes em pixel art) -> \
-screenshot para conferir. Faces podem ser escolhidas por lado (top, bottom, left, right, \
-front, back, all) ou por índice. Objetos são referenciados pelo nome ou pelo índice. \
-Tudo pode ser desfeito com undo, e o usuário vê as mudanças ao vivo.";
+const INSTRUCTIONS: &str = "Arcana 3D is a low-poly 3D editor with pixel-art textures. \
+Coordinates: Y up, 1 unit = 1 block; the default grid step is 1/4. Each face has its \
+own rectangle in the texture, with a fixed density of pixels per unit (default 16 px). \
+Suggested flow: get_scene -> add_shape/create_mesh -> transform/extrude/boolean/join -> \
+paint_faces (base color with shading) -> face_info + paint_pixels (pixel-art details) -> \
+screenshot to check. Faces can be chosen by side (top, bottom, left, right, \
+front, back, all) or by index. Objects are referenced by name or by index. \
+Everything can be undone with undo, and the user sees the changes live.";
 
 fn faces_schema() -> Value {
     json!({
-        "description": "Faces: \"all\", um lado (\"top\", \"bottom\", \"left\", \"right\", \"front\", \"back\"), um índice, ou uma lista misturando lados e índices.",
+        "description": "Faces: \"all\", a side (\"top\", \"bottom\", \"left\", \"right\", \"front\", \"back\"), an index, or a list mixing sides and indices.",
         "anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}]
     })
 }
 
 fn object_schema() -> Value {
-    json!({"description": "Nome ou índice do objeto.", "anyOf": [{"type": "string"}, {"type": "integer"}]})
+    json!({"description": "Object name or index.", "anyOf": [{"type": "string"}, {"type": "integer"}]})
 }
 
 fn vec3_schema(desc: &str) -> Value {
@@ -77,85 +77,85 @@ fn vec3_schema(desc: &str) -> Value {
 }
 
 pub fn tool_list() -> Value {
-    let color = json!({"type": "string", "description": "Cor em hexadecimal, ex.: \"#c0392b\"."});
+    let color = json!({"type": "string", "description": "Hex color, e.g. \"#c0392b\"."});
     let tools = vec![
-        json!({"name": "get_scene", "description": "Lista os objetos da cena (índice, nome, faces, vértices, caixa envolvente), o tamanho da textura e a densidade de pixels.", "inputSchema": {"type": "object", "properties": {}}}),
-        json!({"name": "new_scene", "description": "Começa uma cena vazia (pode ser desfeito com undo).", "inputSchema": {"type": "object", "properties": {}}}),
-        json!({"name": "add_shape", "description": "Adiciona uma forma básica. Sem position, fica apoiada no chão na origem.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "get_scene", "description": "Lists the scene objects (index, name, faces, vertices, bounding box), the texture size and the pixel density.", "inputSchema": {"type": "object", "properties": {}}}),
+        json!({"name": "new_scene", "description": "Starts an empty scene (can be undone with undo).", "inputSchema": {"type": "object", "properties": {}}}),
+        json!({"name": "add_shape", "description": "Adds a basic shape. Without position, it rests on the ground at the origin.", "inputSchema": {"type": "object", "properties": {
             "shape": {"type": "string", "enum": ["cube", "plane", "wedge", "pyramid", "cylinder", "cone", "sphere", "torus", "stairs"]},
-            "size": vec3_schema("Tamanho em X, Y e Z (padrão 1,1,1)."),
-            "position": vec3_schema("Centro da caixa envolvente."),
-            "rotation": vec3_schema("Rotação em graus em X, Y e Z."),
-            "sides": {"type": "integer", "description": "Lados (cilindro, cone, esfera, toro) ou degraus (escada). Padrão 8."},
+            "size": vec3_schema("Size in X, Y and Z (default 1,1,1)."),
+            "position": vec3_schema("Center of the bounding box."),
+            "rotation": vec3_schema("Rotation in degrees around X, Y and Z."),
+            "sides": {"type": "integer", "description": "Sides (cylinder, cone, sphere, torus) or steps (stairs). Default 8."},
             "name": {"type": "string"},
             "color": color
         }, "required": ["shape"]}}),
-        json!({"name": "create_mesh", "description": "Cria um objeto a partir de vértices e faces (polígonos convexos, cantos em sentido anti-horário vistos de fora).", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "create_mesh", "description": "Creates an object from vertices and faces (convex polygons, corners counter-clockwise as seen from outside).", "inputSchema": {"type": "object", "properties": {
             "name": {"type": "string"},
             "vertices": {"type": "array", "items": vec3_schema("x, y, z")},
             "faces": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}, "minItems": 3}},
             "color": color
         }, "required": ["vertices", "faces"]}}),
-        json!({"name": "transform", "description": "Move, gira e/ou escala um objeto em torno do centro dele. Ao escalar, o tamanho do pixel da textura é mantido.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "transform", "description": "Moves, rotates and/or scales an object around its center. When scaling, the texture pixel size is kept.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(),
-            "move": vec3_schema("Deslocamento."),
-            "rotate": vec3_schema("Graus em X, Y e Z."),
-            "scale": vec3_schema("Fator em X, Y e Z."),
-            "position": vec3_schema("Leva o centro da caixa envolvente para este ponto.")
+            "move": vec3_schema("Offset."),
+            "rotate": vec3_schema("Degrees around X, Y and Z."),
+            "scale": vec3_schema("Factor in X, Y and Z."),
+            "position": vec3_schema("Moves the center of the bounding box to this point.")
         }, "required": ["object"]}}),
-        json!({"name": "extrude", "description": "Extruda faces para fora pela normal média; scale afina (<1) ou alarga (>1) a ponta. Devolve os índices das faces novas da ponta.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "extrude", "description": "Extrudes faces outward along the average normal; scale narrows (<1) or widens (>1) the tip. Returns the indices of the new tip faces.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(), "faces": faces_schema(),
-            "distance": {"type": "number", "description": "Padrão 0.5."},
-            "scale": {"type": "number", "description": "Escala da ponta. Padrão 1."}
+            "distance": {"type": "number", "description": "Default 0.5."},
+            "scale": {"type": "number", "description": "Tip scale. Default 1."}
         }, "required": ["object", "faces"]}}),
-        json!({"name": "mesh_op", "description": "Operações de malha em faces: inset, subdivide, triangulate, flip (inverter normais), delete, auto_uv (refaz a UV), optimize (reduz faces mantendo a forma e a pintura).", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "mesh_op", "description": "Mesh operations on faces: inset, subdivide, triangulate, flip (invert normals), delete, auto_uv (redo the UV), optimize (reduce faces keeping the shape and the painting).", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(), "faces": faces_schema(),
             "op": {"type": "string", "enum": ["inset", "subdivide", "triangulate", "flip", "delete", "auto_uv", "optimize"]},
-            "amount": {"type": "number", "description": "Para inset: fração 0.05 a 0.95 (padrão 0.25)."}
+            "amount": {"type": "number", "description": "For inset: fraction 0.05 to 0.95 (default 0.25)."}
         }, "required": ["object", "op"]}}),
-        json!({"name": "boolean", "description": "Booleana entre dois objetos sólidos; o resultado fica no objeto a e o b é removido.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "boolean", "description": "Boolean between two solid objects; the result goes into object a and b is removed.", "inputSchema": {"type": "object", "properties": {
             "a": object_schema(), "b": object_schema(),
             "op": {"type": "string", "enum": ["union", "subtract", "intersect"]}
         }, "required": ["a", "b", "op"]}}),
-        json!({"name": "join", "description": "Une objetos em um só (o primeiro da lista fica): funde sólidos, solda emendas e reduz faces sem perder a pintura.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "join", "description": "Joins objects into one (the first in the list stays): merges solids, welds seams and reduces faces without losing the painting.", "inputSchema": {"type": "object", "properties": {
             "objects": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}, "minItems": 2}
         }, "required": ["objects"]}}),
-        json!({"name": "mirror_copy", "description": "Cria a outra metade do objeto espelhada pelo plano que passa pela origem no eixo dado e solda as duas.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "mirror_copy", "description": "Creates the other half of the object mirrored across the plane through the origin on the given axis and welds the two.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(), "axis": {"type": "string", "enum": ["x", "y", "z"]}
         }, "required": ["object", "axis"]}}),
-        json!({"name": "object_op", "description": "duplicate (com move opcional), delete, rename (com name), show, hide.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "object_op", "description": "duplicate (with optional move), delete, rename (with name), show, hide.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(),
             "op": {"type": "string", "enum": ["duplicate", "delete", "rename", "show", "hide"]},
             "name": {"type": "string"},
-            "move": vec3_schema("Deslocamento da cópia.")
+            "move": vec3_schema("Offset of the copy.")
         }, "required": ["object", "op"]}}),
-        json!({"name": "face_info", "description": "Lista as faces de um objeto: índice, lado, normal, centro e tamanho em pixels da área de textura (para usar com paint_pixels).", "inputSchema": {"type": "object", "properties": {"object": object_schema()}, "required": ["object"]}}),
-        json!({"name": "paint_faces", "description": "Pinta faces inteiras com uma cor. Com shading (padrão true), cada face recebe um leve sombreado conforme a direção.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "face_info", "description": "Lists the faces of an object: index, side, normal, center and pixel size of the texture area (for use with paint_pixels).", "inputSchema": {"type": "object", "properties": {"object": object_schema()}, "required": ["object"]}}),
+        json!({"name": "paint_faces", "description": "Paints whole faces with a color. With shading (default true), each face gets slight shading according to its direction.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(), "faces": faces_schema(), "color": color,
             "shading": {"type": "boolean"}
         }, "required": ["object", "color"]}}),
-        json!({"name": "paint_pixels", "description": "Desenha pixel art na textura de faces. rows é uma grade de texto (linha 0 = topo da face vista de fora); cada caractere é procurado em palette e caracteres fora dela (ex.: '.') ficam como estão. Sem fit, 1 caractere = 1 pixel a partir de x,y; com fit, a grade é esticada para cobrir a face toda.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "paint_pixels", "description": "Draws pixel art on the texture of faces. rows is a text grid (row 0 = top of the face seen from outside); each character is looked up in palette, and characters not in it (e.g. '.') are left as they are. Without fit, 1 character = 1 pixel starting at x,y; with fit, the grid is stretched to cover the whole face.", "inputSchema": {"type": "object", "properties": {
             "object": object_schema(), "faces": faces_schema(),
             "rows": {"type": "array", "items": {"type": "string"}},
-            "palette": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Caractere -> cor hex, ex.: {\"#\": \"#5a3a22\", \"o\": \"#f5d76e\"}."},
+            "palette": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Character -> hex color, e.g. {\"#\": \"#5a3a22\", \"o\": \"#f5d76e\"}."},
             "x": {"type": "integer"}, "y": {"type": "integer"},
             "fit": {"type": "boolean"}
         }, "required": ["object", "faces", "rows", "palette"]}}),
-        json!({"name": "screenshot", "description": "Devolve uma imagem PNG do viewport 3D. view escolhe o ângulo; frame enquadra tudo (padrão true).", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "screenshot", "description": "Returns a PNG image of the 3D viewport. view picks the angle; frame fits everything in view (default true).", "inputSchema": {"type": "object", "properties": {
             "view": {"type": "string", "enum": ["current", "iso", "front", "back", "left", "right", "top", "bottom"]},
-            "yaw": {"type": "number", "description": "Graus (sobrepõe view)."},
-            "pitch": {"type": "number", "description": "Graus."},
+            "yaw": {"type": "number", "description": "Degrees (overrides view)."},
+            "pitch": {"type": "number", "description": "Degrees."},
             "distance": {"type": "number"},
             "frame": {"type": "boolean"},
             "object": object_schema(),
             "wireframe": {"type": "boolean"}
         }}}),
-        json!({"name": "settings", "description": "Ajusta a densidade de pixels por unidade (ppu) usada nas faces novas e/ou a trava do tamanho do pixel ao escalar.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "settings", "description": "Sets the pixels-per-unit density (ppu) used for new faces and/or the pixel-size lock when scaling.", "inputSchema": {"type": "object", "properties": {
             "ppu": {"type": "integer", "minimum": 1, "maximum": 128},
             "lock_texel": {"type": "boolean"}
         }}}),
-        json!({"name": "history", "description": "Desfaz ou refaz a última alteração.", "inputSchema": {"type": "object", "properties": {"op": {"type": "string", "enum": ["undo", "redo"]}}, "required": ["op"]}}),
-        json!({"name": "file", "description": "save (.a3d), open (.a3d), export (.obj gera também .mtl e .png; .glb). Caminhos absolutos.", "inputSchema": {"type": "object", "properties": {
+        json!({"name": "history", "description": "Undoes or redoes the last change.", "inputSchema": {"type": "object", "properties": {"op": {"type": "string", "enum": ["undo", "redo"]}}, "required": ["op"]}}),
+        json!({"name": "file", "description": "save (.a3d), open (.a3d), export (.obj also writes .mtl and .png; .glb). Absolute paths.", "inputSchema": {"type": "object", "properties": {
             "op": {"type": "string", "enum": ["save", "open", "export"]},
             "path": {"type": "string"}
         }, "required": ["op", "path"]}}),
@@ -171,13 +171,13 @@ fn rpc_error(id: &Value, code: i64, msg: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}})
 }
 
-/// Trata uma mensagem JSON-RPC. `call` executa uma ferramenta. Notificações devolvem None.
+/// Handles a JSON-RPC message. `call` runs a tool. Notifications return None.
 pub fn handle(msg: &Value, call: &dyn Fn(&str, &Value) -> ToolOut) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let id = match id {
         Some(id) if !id.is_null() => id,
-        _ => return None, // notificação (ex.: notifications/initialized) ou resposta
+        _ => return None, // notification (e.g. notifications/initialized) or response
     };
     let params = msg.get("params").cloned().unwrap_or(json!({}));
     Some(match method {
@@ -208,7 +208,7 @@ pub fn handle(msg: &Value, call: &dyn Fn(&str, &Value) -> ToolOut) -> Option<Val
         }
         "resources/list" => rpc_result(&id, json!({"resources": []})),
         "prompts/list" => rpc_result(&id, json!({"prompts": []})),
-        _ => rpc_error(&id, -32601, "método desconhecido"),
+        _ => rpc_error(&id, -32601, "unknown method"),
     })
 }
 
@@ -256,8 +256,8 @@ fn respond(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) {
     let _ = stream.write_all(body);
 }
 
-/// Só aceita pedidos sem Origin ou vindos da própria máquina (evita sites
-/// maliciosos no navegador mandando comandos para o app).
+/// Only accepts requests without Origin or from the local machine (stops
+/// malicious websites in the browser from sending commands to the app).
 fn origin_ok(req: &Request) -> bool {
     match req.headers.iter().find(|(k, _)| k == "origin") {
         None => true,
@@ -271,30 +271,30 @@ fn origin_ok(req: &Request) -> bool {
 fn serve_conn(mut stream: TcpStream, jobs: Sender<Job>, wake: eframe::egui::Context) {
     let Some(req) = read_request(&mut stream) else { return };
     if !origin_ok(&req) {
-        return respond(&mut stream, "403 Forbidden", "text/plain", b"origem recusada");
+        return respond(&mut stream, "403 Forbidden", "text/plain", b"origin refused");
     }
     let path = req.path.split('?').next().unwrap_or("");
     match (req.method.as_str(), path) {
         ("POST", "/mcp") | ("POST", "/") => {}
         ("GET", "/mcp") => return respond(&mut stream, "405 Method Not Allowed", "text/plain", b"use POST"),
         ("DELETE", "/mcp") => return respond(&mut stream, "200 OK", "text/plain", b""),
-        ("GET", "/") => return respond(&mut stream, "200 OK", "text/plain; charset=utf-8", format!("Arcana 3D — servidor MCP em {}\n", url()).as_bytes()),
-        _ => return respond(&mut stream, "404 Not Found", "text/plain", b"nada aqui"),
+        ("GET", "/") => return respond(&mut stream, "200 OK", "text/plain; charset=utf-8", format!("Arcana 3D — MCP server at {}\n", url()).as_bytes()),
+        _ => return respond(&mut stream, "404 Not Found", "text/plain", b"nothing here"),
     }
     let msg: Value = match serde_json::from_slice(&req.body) {
         Ok(v) => v,
         Err(_) => {
-            let e = rpc_error(&Value::Null, -32700, "JSON inválido");
+            let e = rpc_error(&Value::Null, -32700, "invalid JSON");
             return respond(&mut stream, "400 Bad Request", "application/json", e.to_string().as_bytes());
         }
     };
     let call = |tool: &str, args: &Value| -> ToolOut {
         let (tx, rx) = mpsc::channel();
         if jobs.send(Job { tool: tool.to_string(), args: args.clone(), reply: tx }).is_err() {
-            return ToolOut::err("o Arcana 3D está fechando");
+            return ToolOut::err("Arcana 3D is closing");
         }
         wake.request_repaint();
-        rx.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|_| ToolOut::err("o Arcana 3D não respondeu a tempo (a janela está minimizada?)"))
+        rx.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|_| ToolOut::err("Arcana 3D did not respond in time (is the window minimized?)"))
     };
     let replies: Vec<Value> = match &msg {
         Value::Array(list) => list.iter().filter_map(|m| handle(m, &call)).collect(),
@@ -320,13 +320,13 @@ impl Server {
                 });
                 None
             }
-            Err(e) => Some(format!("porta {} ocupada ({e}) — outro Arcana 3D já está servindo a IA?", port())),
+            Err(e) => Some(trf!("port {} is busy ({e}) — is another Arcana 3D already serving the AI?", "porta {} ocupada ({e}) — outro Arcana 3D já está servindo a IA?", port())),
         };
         Server { jobs: rx, error }
     }
 }
 
-// ------------------------------------------------------------------ ponte stdio
+// ------------------------------------------------------------------ stdio bridge
 
 fn post(body: &str) -> std::io::Result<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port()))?;
@@ -353,7 +353,7 @@ fn launch_app() {
     }
 }
 
-/// `arcana3d mcp`: lê JSON-RPC (uma mensagem por linha) no stdin e repassa ao app.
+/// `arcana3d mcp`: reads JSON-RPC (one message per line) from stdin and forwards it to the app.
 pub fn run_stdio() {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -367,10 +367,10 @@ pub fn run_stdio() {
             Ok(v) => v,
             Err(_) => continue,
         };
-        // Sem precisar do app: handshake e lista de ferramentas respondidos aqui mesmo.
+        // No app needed: the handshake and the tool list are answered right here.
         let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
         let reply = if method != "tools/call" {
-            handle(&msg, &|_, _| ToolOut::err("indisponível"))
+            handle(&msg, &|_, _| ToolOut::err("unavailable"))
         } else {
             let mut result = post(&line);
             if result.is_err() {
@@ -390,7 +390,7 @@ pub fn run_stdio() {
                 Ok((_, body)) if !body.trim().is_empty() => serde_json::from_str(&body).ok(),
                 Ok(_) => None,
                 Err(e) => msg.get("id").map(|id| {
-                    rpc_result(id, json!({"content": [{"type": "text", "text": format!("Não consegui falar com o Arcana 3D em {}: {e}", url())}], "isError": true}))
+                    rpc_result(id, json!({"content": [{"type": "text", "text": format!("Could not reach Arcana 3D at {}: {e}", url())}], "isError": true}))
                 }),
             }
         };

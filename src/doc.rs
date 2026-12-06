@@ -1,4 +1,4 @@
-//! Documento: objetos, textura (atlas), seleção e histórico de desfazer.
+//! Document: objects, texture (atlas), selection and undo history.
 
 use crate::mesh::{edge_key, face_basis, fit_linear, Hit, Mesh};
 use crate::texture::{dist_to_poly, point_in_poly, Image, Occupancy, Rgba};
@@ -23,19 +23,19 @@ fn yes() -> bool {
 pub struct Document {
     pub objects: Vec<Object>,
     pub tex: Arc<Image>,
-    /// Pixels de textura por unidade do mundo.
+    /// Texture pixels per world unit.
     pub ppu: u32,
     pub palette: Vec<Rgba>,
     pub color_counter: usize,
-    /// Retângulos do atlas que o programa reservou sozinho para faces. Só eles
-    /// podem ser limpos quando ficam sem uso — arte pintada à mão nunca é tocada.
+    /// Atlas rectangles the program reserved on its own for faces. Only these
+    /// may be cleared when they become unused — hand-painted art is never touched.
     pub allocs: Vec<PxRect>,
 }
 
-/// Retângulo em pixels: (x0, y0, x1, y1), com x1/y1 exclusivos.
+/// Rectangle in pixels: (x0, y0, x1, y1), with x1/y1 exclusive.
 pub type PxRect = (i32, i32, i32, i32);
 
-/// Menor retângulo de pixels que cobre uma lista de UVs.
+/// Smallest pixel rectangle that covers a list of UVs.
 pub fn uv_rect(uv: &[Vec2]) -> PxRect {
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
@@ -57,7 +57,7 @@ fn poly_normal(pts: &[Vec3]) -> Vec3 {
     n.normalize_or_zero()
 }
 
-/// Estado de uma face antes de ser esticada, para manter o tamanho do pixel.
+/// State of a face before it is stretched, to keep the pixel size.
 #[derive(Clone)]
 pub struct FaceLock {
     pub obj: usize,
@@ -67,8 +67,8 @@ pub struct FaceLock {
     n: Vec3,
 }
 
-/// Coordenadas 2D dos cantos: numa base fixa do mundo (`world`) ou numa base
-/// presa à própria face (origem no canto 0, eixo x ao longo da primeira aresta).
+/// 2D corner coordinates: in a fixed world basis (`world`) or in a basis
+/// attached to the face itself (origin at corner 0, x axis along the first edge).
 fn frame_coords(pts: &[Vec3], n: Vec3, world: bool) -> Option<Vec<Vec2>> {
     let (o, x, y) = if world {
         let (u, v) = face_basis(n);
@@ -83,8 +83,8 @@ fn frame_coords(pts: &[Vec3], n: Vec3, world: bool) -> Option<Vec<Vec2>> {
     Some(pts.iter().map(|p| Vec2::new((*p - o).dot(x), (*p - o).dot(y))).collect())
 }
 
-/// UV nova de uma face travada depois que os cantos foram para `cur`.
-/// None = a face só andou/girou (ou degenerou): mantém a UV antiga.
+/// New UV of a locked face after its corners moved to `cur`.
+/// None = the face only moved/rotated (or degenerated): keep the old UV.
 fn lock_uv(l: &FaceLock, cur: &[Vec3]) -> Option<Vec<Vec2>> {
     let n = cur.len();
     let mut rigid = true;
@@ -107,8 +107,8 @@ fn lock_uv(l: &FaceLock, cur: &[Vec3]) -> Option<Vec<Vec2>> {
     let b = frame_coords(cur, if world { l.n } else { nn }, world)?;
     let (c0, c1) = fit_linear(&a, &l.uv)?;
     let raw: Vec<Vec2> = b.iter().map(|p| c0 * p.x + c1 * p.y).collect();
-    // Âncora: um canto que não se mexeu mantém sua UV; se todos se mexeram,
-    // o canto superior esquerdo da área de textura fica onde estava.
+    // Anchor: a corner that did not move keeps its UV; if all of them moved,
+    // the top-left corner of the texture area stays where it was.
     let shift = match (0..n).find(|&i| (cur[i] - l.pts[i]).length() < 1e-6) {
         Some(i) => l.uv[i] - raw[i],
         None => {
@@ -120,7 +120,7 @@ fn lock_uv(l: &FaceLock, cur: &[Vec3]) -> Option<Vec<Vec2>> {
     Some(raw.iter().map(|r| *r + shift).collect())
 }
 
-/// Cor mais comum (não transparente) de uma região da textura.
+/// Most common (non-transparent) color in a texture region.
 fn dominant_color(img: &Image, r: PxRect) -> Rgba {
     let mut count: std::collections::HashMap<Rgba, u32> = std::collections::HashMap::new();
     for y in r.1..r.3 {
@@ -192,7 +192,7 @@ impl Document {
         }
     }
 
-    /// Área do atlas usada por faces, ignorando as listadas em `skip`.
+    /// Atlas area used by faces, ignoring those listed in `skip`.
     fn face_occupancy(&self, skip: &BTreeSet<(usize, usize)>) -> Occupancy {
         let mut occ = Occupancy::new(self.tex.w, self.tex.h);
         for (oi, o) in self.objects.iter().enumerate() {
@@ -207,15 +207,15 @@ impl Document {
         occ
     }
 
-    /// Ocupação para reservar espaço novo: além das faces, todo pixel já pintado
-    /// conta como ocupado, para nunca sobrescrever arte (tiles, desenhos soltos).
+    /// Occupancy for reserving new space: besides faces, every pixel already painted
+    /// counts as occupied, so art (tiles, loose drawings) is never overwritten.
     fn occupancy(&self, skip: &BTreeSet<(usize, usize)>) -> Occupancy {
         let mut occ = self.face_occupancy(skip);
         occ.mark_opaque(&self.tex);
         occ
     }
 
-    /// Reserva um retângulo livre de w×h, crescendo a textura se precisar.
+    /// Reserves a free w×h rectangle, growing the texture if needed.
     fn alloc(&mut self, occ: &mut Occupancy, w: u32, h: u32) -> Option<(u32, u32)> {
         let pos = loop {
             if let Some(p) = occ.find(w, h) {
@@ -241,8 +241,8 @@ impl Document {
         pos
     }
 
-    /// Limpa os retângulos reservados que nenhuma face usa mais (objetos apagados,
-    /// faces fundidas, UVs refeitas), devolvendo o espaço ao atlas.
+    /// Clears reserved rectangles no face uses anymore (deleted objects,
+    /// merged faces, redone UVs), returning the space to the atlas.
     pub fn gc_allocs(&mut self) -> bool {
         if self.allocs.is_empty() {
             return false;
@@ -265,7 +265,7 @@ impl Document {
         changed
     }
 
-    /// Apaga todo pixel que não está sob nenhuma face. Devolve quantos apagou.
+    /// Erases every pixel that is not under any face. Returns how many were erased.
     pub fn clear_unused_pixels(&mut self) -> usize {
         let occ = self.face_occupancy(&BTreeSet::new());
         let (w, h) = (self.tex.w as i32, self.tex.h as i32);
@@ -287,10 +287,10 @@ impl Document {
         list.len()
     }
 
-    /// Dá a cada face um retângulo próprio no atlas, com densidade de pixel uniforme,
-    /// e pinta esse retângulo com uma cor base. Cresce a textura se faltar espaço.
+    /// Gives each face its own rectangle in the atlas, with uniform pixel density,
+    /// and paints that rectangle with a base color. Grows the texture if space runs out.
     pub fn auto_uv(&mut self, faces: &[(usize, usize)], color: Rgba) {
-        // As faces que já tinham UV largam o espaço antigo antes de ganhar o novo.
+        // Faces that already had a UV release their old space before getting the new one.
         let mut had_uv = false;
         for &(oi, fi) in faces {
             if let Some(f) = self.objects.get_mut(oi).and_then(|o| o.mesh.faces.get_mut(fi)) {
@@ -319,7 +319,7 @@ impl Document {
             }
             let mut scale = ppu;
             let ext = (hi - lo).max_element() * scale;
-            // Só reduz a densidade em faces enormes (mais de 64 unidades a 16 px).
+            // Only lowers the density on huge faces (more than 64 units at 16 px).
             if ext > 1024.0 {
                 scale *= 1024.0 / ext;
             }
@@ -334,9 +334,9 @@ impl Document {
         }
     }
 
-    // ------------------------------------------------------------ trava de densidade
+    // ------------------------------------------------------------ density lock
 
-    /// Guarda o estado das faces que tocam os vértices que vão se mexer.
+    /// Stores the state of the faces touching the vertices about to move.
     pub fn lock_faces(&self, verts: &BTreeMap<usize, BTreeSet<u32>>) -> Vec<FaceLock> {
         let mut out = Vec::new();
         for (&oi, vs) in verts {
@@ -354,8 +354,8 @@ impl Document {
         out
     }
 
-    /// Recalcula a UV das faces travadas para a posição atual dos vértices, de
-    /// forma que cada pixel da textura continue do mesmo tamanho no modelo.
+    /// Recomputes the UV of locked faces for the current vertex positions, so
+    /// that every texture pixel keeps the same size on the model.
     pub fn apply_locks(&mut self, locks: &[FaceLock]) {
         for l in locks {
             let Some(mesh) = self.objects.get(l.obj).map(|o| &o.mesh) else { continue };
@@ -369,10 +369,10 @@ impl Document {
         }
     }
 
-    /// Dá pixels de verdade para a área nova das faces que cresceram: expande o
-    /// retângulo no lugar se houver espaço, senão muda a face para um retângulo
-    /// novo levando a pintura junto. A área nova recebe a cor predominante da face.
-    /// Devolve true se a textura mudou.
+    /// Gives real pixels to the new area of faces that grew: expands the
+    /// rectangle in place if there is room, otherwise moves the face to a new
+    /// rectangle, taking the painting along. The new area gets the face's dominant color.
+    /// Returns true if the texture changed.
     pub fn finalize_locks(&mut self, locks: &[FaceLock]) -> bool {
         let mut pending: Vec<(usize, PxRect, PxRect)> = Vec::new();
         for (k, l) in locks.iter().enumerate() {
@@ -449,12 +449,12 @@ impl Document {
         changed
     }
 
-    // ------------------------------------------------------------ otimização de malha
+    // ------------------------------------------------------------ mesh optimization
 
-    /// Reduz o número de faces de um objeto sem mudar a forma nem a pintura:
-    /// funde faces vizinhas no mesmo plano. Quando as duas usam pedaços diferentes
-    /// da textura, a pintura é copiada para um retângulo novo que cobre a face unida.
-    /// Devolve quantas faces foram eliminadas.
+    /// Reduces an object's face count without changing its shape or painting:
+    /// merges neighbouring faces on the same plane. When both use different parts
+    /// of the texture, the painting is copied into a new rectangle covering the merged face.
+    /// Returns how many faces were removed.
     pub fn optimize_object(&mut self, oi: usize, bake: bool) -> usize {
         let Some(obj) = self.objects.get_mut(oi) else { return 0 };
         let before = obj.mesh.faces.len();
@@ -496,7 +496,7 @@ impl Document {
             }
             let w = (((hi.x - lo.x) * scale - 0.01).ceil() as i32).max(1);
             let h = (((hi.y - lo.y) * scale - 0.01).ceil() as i32).max(1);
-            // Cada face de origem: contorno 2D no plano e o mapa afim plano -> textura.
+            // Each source face: 2D outline on the plane and the affine plane -> texture map.
             struct Map {
                 poly: Vec<Vec2>,
                 lm: Vec2,
@@ -618,7 +618,7 @@ impl Selection {
         }
     }
 
-    /// Descarta índices que não existem mais.
+    /// Drops indices that no longer exist.
     pub fn sanitize(&mut self, doc: &Document) {
         let n = doc.objects.len();
         self.objects.retain(|o| *o < n);
@@ -627,7 +627,7 @@ impl Selection {
         self.edges.retain(|(o, a, b)| *o < n && (*a as usize) < doc.objects[*o].mesh.verts.len() && (*b as usize) < doc.objects[*o].mesh.verts.len());
     }
 
-    /// Vértices afetados pela seleção atual, por objeto.
+    /// Vertices affected by the current selection, per object.
     pub fn verts_by_obj(&self, doc: &Document, mode: SelMode) -> BTreeMap<usize, BTreeSet<u32>> {
         let mut out: BTreeMap<usize, BTreeSet<u32>> = BTreeMap::new();
         match mode {
@@ -655,7 +655,7 @@ impl Selection {
         out
     }
 
-    /// Faces cobertas pela seleção atual, por objeto.
+    /// Faces covered by the current selection, per object.
     pub fn faces_by_obj(&self, doc: &Document, mode: SelMode) -> BTreeMap<usize, Vec<usize>> {
         let mut out: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         match mode {
@@ -738,7 +738,7 @@ impl History {
             None => false,
         }
     }
-    /// Descarta o último ponto de desfazer (quando a ação não mudou nada).
+    /// Drops the last undo point (when the action changed nothing).
     pub fn discard_last(&mut self) {
         self.undo.pop();
     }

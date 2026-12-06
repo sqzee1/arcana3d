@@ -1,4 +1,4 @@
-//! Editor 2D da textura: pintura pixel a pixel, seleção de tile e ajuste de UV.
+//! 2D texture editor: pixel-by-pixel painting, tile selection and UV adjustment.
 
 use crate::app::{App, Drag, FillMode, Tool};
 use crate::texture::point_in_poly;
@@ -9,13 +9,13 @@ impl App {
     pub fn tex_editor_ui(&mut self, ui: &mut egui::Ui) {
         let (tw, th) = (self.doc.tex.w as f32, self.doc.tex.h as f32);
         ui.horizontal(|ui| {
-            ui.strong("Textura");
+            ui.strong(tr!("Texture", "Textura"));
             ui.label(format!("{}×{} px", self.doc.tex.w, self.doc.tex.h));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Ajustar").on_hover_text("Mostra a textura inteira").clicked() {
+                if ui.small_button(tr!("Fit", "Ajustar")).on_hover_text(tr!("Shows the whole texture", "Mostra a textura inteira")).clicked() {
                     self.tex_fit = true;
                 }
-                ui.checkbox(&mut self.show_all_uvs, "UVs").on_hover_text("Mostra o contorno de todas as faces na textura");
+                ui.checkbox(&mut self.show_all_uvs, "UVs").on_hover_text(tr!("Shows the outline of every face on the texture", "Mostra o contorno de todas as faces na textura"));
             });
         });
         let w = ui.available_width();
@@ -52,7 +52,7 @@ impl App {
         let to_px = |s: Pos2| Vec2::new((s.x - origin.x) / zoom, (s.y - origin.y) / zoom);
         let img_rect = Rect::from_min_size(origin, egui::vec2(tw * zoom, th * zoom));
 
-        // Xadrez de transparência (só a parte visível).
+        // Transparency checkerboard (only the visible part).
         let vis = img_rect.intersect(rect);
         if vis.is_positive() {
             let mut cell = 4.0f32;
@@ -78,7 +78,7 @@ impl App {
         }
         painter.rect_stroke(img_rect, 0.0, Stroke::new(1.0_f32, Color32::from_gray(110)), egui::StrokeKind::Outside);
 
-        // Grades: pixel (quando perto) e tile.
+        // Grids: pixel (when zoomed in) and tile.
         let grid = |step: f32, color: Color32| {
             if vis.is_positive() {
                 let a = to_px(vis.min);
@@ -102,7 +102,7 @@ impl App {
             grid(self.tile_size as f32, Color32::from_white_alpha(46));
         }
 
-        // Contornos de UV.
+        // UV outlines.
         let outline = |uv: &[Vec2], stroke: Stroke| {
             let pts: Vec<Pos2> = uv.iter().map(|p| to_screen(*p)).collect();
             painter.add(egui::Shape::closed_line(pts, stroke));
@@ -133,7 +133,7 @@ impl App {
             painter.rect_stroke(r, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(255, 216, 77)), egui::StrokeKind::Outside);
         }
 
-        // Interação.
+        // Interaction.
         let over = resp.hovered() || resp.is_pointer_button_down_on();
         let px = pointer.map(|p| to_px(p));
         let cell = px.map(|p| (p.x.floor() as i32, p.y.floor() as i32));
@@ -162,7 +162,7 @@ impl App {
                     } else {
                         self.push_undo();
                         self.note_color();
-                        // Shift+clique: linha reta desde o último pixel pintado.
+                        // Shift+click: straight line from the last painted pixel.
                         let from = self.last_px.filter(|_| mods.shift && self.tool != Tool::Fill).unwrap_or((x, y));
                         self.tex_paint(from.0, from.1, x, y);
                         if self.tool != Tool::Fill {
@@ -202,11 +202,11 @@ impl App {
                 if let Drag::TileSelect { .. } = self.drag {
                     self.drag = Drag::None;
                     let [x, y, w, h] = self.tile_sel;
-                    self.say(format!("Tile selecionado: {w}×{h} px em ({x}, {y})"));
+                    self.say(trf!("Tile selected: {w}×{h} px at ({x}, {y})", "Tile selecionado: {w}×{h} px em ({x}, {y})"));
                 }
             }
         } else {
-            // Ferramentas de transformação: arrastar move a UV das faces selecionadas.
+            // Transform tools: dragging moves the UV of the selected faces.
             if resp.drag_started() && resp.dragged_by(PointerButton::Primary) {
                 let faces = self.sel.face_list(&self.doc, self.sel_mode);
                 if let (Some(p), false) = (px, faces.is_empty()) {
@@ -225,7 +225,7 @@ impl App {
                             self.doc.objects[*o].mesh.faces[*f].uv[k] = *uv + d;
                         }
                     }
-                    self.status = format!("Mover UV: {:+} px, {:+} px", d.x, d.y);
+                    self.status = trf!("Move UV: {:+} px, {:+} px", "Mover UV: {:+} px, {:+} px", d.x, d.y);
                 }
                 self.drag = drag;
             }
@@ -258,7 +258,7 @@ impl App {
             _ => {}
         }
         if self.symmetry.is_some() {
-            // Espelho: cada pixel do traço também é pintado no lado oposto do modelo.
+            // Mirror: every pixel of the stroke is also painted on the opposite side of the model.
             let mut pts = vec![(x1, y1)];
             if tool != Tool::Fill {
                 let n = (x1 - x0).abs().max((y1 - y0).abs());
@@ -274,7 +274,7 @@ impl App {
         self.tex_dirty = true;
     }
 
-    /// Ponto do modelo que fica do outro lado do espelho de pintura para um pixel da textura.
+    /// Point of the model on the other side of the paint mirror for a texture pixel.
     fn mirror_px(&self, x: i32, y: i32) -> Option<(usize, crate::mesh::Hit)> {
         let axis = self.symmetry?;
         let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
@@ -288,7 +288,7 @@ impl App {
                 let c = self.sym_center(oi)[axis];
                 pos[axis] = 2.0 * c - pos[axis];
                 n[axis] = -n[axis];
-                // Raio de fora para dentro, bem em cima do ponto espelhado.
+                // Ray from outside in, right on top of the mirrored point.
                 let (ro, rd) = (pos + n * 0.02, -n);
                 let hit = if self.sym_origin {
                     self.doc.raycast(ro, rd, false)

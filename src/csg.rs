@@ -1,6 +1,6 @@
-//! Operações booleanas (unir, subtrair, interseção) por árvore BSP.
-//! As UVs acompanham os cortes, então a pintura sobrevive à operação, e os
-//! pedaços de uma mesma face são reunidos de volta para manter o resultado low poly.
+//! Boolean operations (union, subtract, intersection) via a BSP tree.
+//! UVs follow the cuts, so painting survives the operation, and the pieces
+//! of the same face are merged back together to keep the result low poly.
 
 use crate::mesh::{Face, Mesh};
 use glam::{DVec2, DVec3, Vec2, Vec3};
@@ -169,7 +169,7 @@ impl Node {
         std::mem::swap(&mut self.front, &mut self.back);
     }
 
-    /// Remove as partes dos polígonos que caem dentro do sólido desta árvore.
+    /// Removes the parts of the polygons that fall inside this tree's solid.
     fn clip(&self, polys: Vec<Poly>) -> Vec<Poly> {
         let Some(plane) = &self.plane else {
             return polys;
@@ -193,7 +193,7 @@ impl Node {
     }
 }
 
-/// Tenta colar de volta fragmentos convexos que vieram da mesma face.
+/// Tries to glue back convex fragments that came from the same face.
 fn merge_fragments(mut frags: Vec<Poly>) -> Vec<Poly> {
     let close = |a: DVec3, b: DVec3| a.distance_squared(b) < 1e-12;
     loop {
@@ -207,7 +207,7 @@ fn merge_fragments(mut frags: Vec<Poly>) -> Vec<Poly> {
                     for m in 0..nb {
                         let (b0, b1) = (b.v[m].p, b.v[(m + 1) % nb].p);
                         if close(a0, b1) && close(a1, b0) {
-                            // a: ... a0 [aresta] a1 ...   b: ... b0(=a1) [aresta] b1(=a0) ...
+                            // a: ... a0 [edge] a1 ...   b: ... b0(=a1) [edge] b1(=a0) ...
                             let mut v = Vec::with_capacity(na + nb - 2);
                             for s in 0..na {
                                 v.push(a.v[(k + 1 + s) % na]);
@@ -234,7 +234,7 @@ fn merge_fragments(mut frags: Vec<Poly>) -> Vec<Poly> {
     }
 }
 
-/// Remove vértices colineares e devolve None se o contorno não for convexo.
+/// Removes collinear vertices and returns None if the outline is not convex.
 fn simplify_convex(v: Vec<Vert>, n: DVec3) -> Option<Vec<Vert>> {
     let len = v.len();
     let mut out = Vec::with_capacity(len);
@@ -285,9 +285,9 @@ fn outside(p: &Poly, b: &Bounds) -> bool {
     lo.x > b.1.x + m || lo.y > b.1.y + m || lo.z > b.1.z + m || hi.x < b.0.x - m || hi.y < b.0.y - m || hi.z < b.0.z - m
 }
 
-/// Recorta uma lista de faces contra a árvore, evitando fragmentação desnecessária.
-/// `other` é a caixa do sólido da árvore: faces totalmente fora dela nem entram na
-/// árvore — são mantidas (`keep_outside`) ou descartadas direto.
+/// Clips a list of faces against the tree, avoiding unnecessary fragmentation.
+/// `other` is the bounding box of the tree's solid: faces entirely outside it never
+/// enter the tree — they are kept (`keep_outside`) or discarded directly.
 fn clip_list(tree: &Node, input: Vec<Poly>, other: &Bounds, keep_outside: bool) -> Vec<Poly> {
     let mut out = Vec::new();
     for p in input {

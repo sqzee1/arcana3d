@@ -1,4 +1,4 @@
-//! Salvar/abrir projeto e exportar para OBJ e glTF binário (.glb).
+//! Save/open projects and export to OBJ and binary glTF (.glb).
 
 use crate::doc::{default_palette, Document, Object};
 use crate::mesh::{Face, Mesh};
@@ -42,13 +42,13 @@ pub fn save_project(doc: &Document, path: &Path) -> Result<(), String> {
 
 pub fn load_project(path: &Path) -> Result<Document, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let file: ProjectFile = serde_json::from_str(&text).map_err(|e| format!("arquivo inválido: {e}"))?;
+    let file: ProjectFile = serde_json::from_str(&text).map_err(|e| trf!("invalid file: {e}", "arquivo inválido: {e}"))?;
     let png = base64::engine::general_purpose::STANDARD.decode(file.texture_png).map_err(|e| e.to_string())?;
     let tex = Image::from_png(&png)?;
     for o in &file.objects {
         for f in &o.mesh.faces {
             if f.v.len() < 3 || f.uv.len() != f.v.len() || f.v.iter().any(|i| *i as usize >= o.mesh.verts.len()) {
-                return Err("arquivo corrompido: face inválida".into());
+                return Err(tr!("corrupted file: invalid face", "arquivo corrompido: face inválida").into());
             }
         }
     }
@@ -62,9 +62,9 @@ pub fn load_project(path: &Path) -> Result<Document, String> {
     })
 }
 
-/// Exporta OBJ + MTL + PNG lado a lado.
+/// Exports OBJ + MTL + PNG side by side.
 pub fn export_obj(doc: &Document, path: &Path) -> Result<(), String> {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("modelo").to_string();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr!("model", "modelo")).to_string();
     let tex_name = format!("{stem}.png");
     let mtl_name = format!("{stem}.mtl");
     let (tw, th) = (doc.tex.w as f32, doc.tex.h as f32);
@@ -102,7 +102,7 @@ pub fn export_obj(doc: &Document, path: &Path) -> Result<(), String> {
     std::fs::write(path.with_file_name(tex_name), doc.tex.to_png()?).map_err(|e| e.to_string())
 }
 
-/// Importa geometria de um OBJ. UVs são convertidas para pixels do atlas atual.
+/// Imports geometry from an OBJ. UVs are converted to pixels of the current atlas.
 pub fn import_obj(path: &Path, tex_w: u32, tex_h: u32) -> Result<Vec<(String, Mesh)>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut verts: Vec<Vec3> = Vec::new();
@@ -114,7 +114,7 @@ pub fn import_obj(path: &Path, tex_w: u32, tex_h: u32) -> Result<Vec<(String, Me
         match it.next() {
             Some("v") => verts.push(Vec3::new(num(it.next()), num(it.next()), num(it.next()))),
             Some("vt") => uvs.push(Vec2::new(num(it.next()), num(it.next()))),
-            Some("o") | Some("g") => groups.push((it.next().unwrap_or("objeto").to_string(), Vec::new())),
+            Some("o") | Some("g") => groups.push((it.next().unwrap_or(tr!("object", "objeto")).to_string(), Vec::new())),
             Some("f") => {
                 let mut vi = Vec::new();
                 let mut ti = Vec::new();
@@ -131,7 +131,7 @@ pub fn import_obj(path: &Path, tex_w: u32, tex_h: u32) -> Result<Vec<(String, Me
                 }
                 if vi.len() >= 3 {
                     if groups.is_empty() {
-                        groups.push(("objeto".into(), Vec::new()));
+                        groups.push((tr!("object", "objeto").into(), Vec::new()));
                     }
                     groups.last_mut().unwrap().1.push((vi, ti));
                 }
@@ -165,12 +165,12 @@ pub fn import_obj(path: &Path, tex_w: u32, tex_h: u32) -> Result<Vec<(String, Me
         out.push((name.replace('_', " "), m));
     }
     if out.is_empty() {
-        return Err("nenhuma face encontrada no OBJ".into());
+        return Err(tr!("no faces found in the OBJ", "nenhuma face encontrada no OBJ").into());
     }
     Ok(out)
 }
 
-/// Exporta um .glb com a textura embutida, filtro "nearest" e recorte por alfa.
+/// Exports a .glb with the texture embedded, "nearest" filtering and alpha cutout.
 pub fn export_glb(doc: &Document, path: &Path) -> Result<(), String> {
     use serde_json::json;
     let mut bin: Vec<u8> = Vec::new();
@@ -224,7 +224,7 @@ pub fn export_glb(doc: &Document, path: &Path) -> Result<(), String> {
         nodes.push(json!({"name": o.name, "mesh": meshes.len() - 1}));
     }
     if nodes.is_empty() {
-        return Err("não há objetos visíveis para exportar".into());
+        return Err(tr!("there are no visible objects to export", "não há objetos visíveis para exportar").into());
     }
     let png = doc.tex.to_png()?;
     let img_view = push_view(&mut bin, &png, None);

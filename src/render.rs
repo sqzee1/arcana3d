@@ -1,5 +1,5 @@
-//! Renderizador wgpu: desenha a cena numa textura fora da tela (com MSAA e
-//! profundidade próprios) que o egui mostra como imagem.
+//! wgpu renderer: draws the scene into an offscreen texture (with its own MSAA
+//! and depth) that egui shows as an image.
 
 use crate::texture::Image;
 use bytemuck::{Pod, Zeroable};
@@ -26,7 +26,7 @@ pub struct MeshVertex {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct OverlayVertex {
     pub pos: [f32; 3],
-    /// Deslocamento em pixels de tela (para pontos e linhas grossas).
+    /// Offset in screen pixels (for points and thick lines).
     pub off: [f32; 2],
     pub color: [f32; 4],
 }
@@ -153,7 +153,7 @@ fn make_atlas(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
 
 fn make_bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, buf: &wgpu::Buffer, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("cena"),
+        label: Some("scene"),
         layout,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
@@ -168,7 +168,7 @@ impl Renderer {
         let device = &rs.device;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("arcana"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cena"),
+            label: Some("scene"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -194,12 +194,12 @@ impl Renderer {
                 },
             ],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("cena"), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("scene"), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4];
         let overlay_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4];
         let multisample = wgpu::MultisampleState { count: SAMPLES, mask: !0, alpha_to_coverage_enabled: false };
         let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("malha"),
+            label: Some("mesh"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -266,8 +266,8 @@ impl Renderer {
                 cache: None,
             })
         };
-        let line_pipeline = overlay(wgpu::PrimitiveTopology::LineList, "linhas");
-        let tri_pipeline = overlay(wgpu::PrimitiveTopology::TriangleList, "pontos");
+        let line_pipeline = overlay(wgpu::PrimitiveTopology::LineList, "lines");
+        let tri_pipeline = overlay(wgpu::PrimitiveTopology::TriangleList, "points");
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -335,9 +335,9 @@ impl Renderer {
                 view_formats: &[],
             })
         };
-        let resolve = tex("vista", COLOR_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let msaa = tex("vista msaa", COLOR_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let depth = tex("profundidade", DEPTH_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let resolve = tex("view", COLOR_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let msaa = tex("view msaa", COLOR_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth = tex("depth", DEPTH_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let resolve_view = resolve.create_view(&Default::default());
         let mut r = rs.renderer.write();
         match self.viewport_tex {
@@ -365,10 +365,10 @@ impl Renderer {
         let line_buf = buffer(bytemuck::cast_slice(&scene.lines));
         let tri_buf = buffer(bytemuck::cast_slice(&scene.tris));
         let target = self.target.as_ref().unwrap();
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cena") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("scene") });
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cena"),
+                label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.msaa_view,
                     resolve_target: Some(&target.resolve_view),

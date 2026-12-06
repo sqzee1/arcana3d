@@ -1,4 +1,4 @@
-//! Imagem RGBA do atlas e as ferramentas de pintura em pixel art.
+//! RGBA atlas image and the pixel-art painting tools.
 
 use glam::Vec2;
 
@@ -47,7 +47,7 @@ impl Image {
         }
     }
 
-    /// Carimbo quadrado de lado `size` centrado no pixel.
+    /// Square stamp of side `size` centered on the pixel.
     pub fn brush(&mut self, x: i32, y: i32, size: i32, c: Rgba, clip: Option<(i32, i32, i32, i32)>) {
         let o = (size - 1) / 2;
         for yy in y - o..y - o + size {
@@ -86,7 +86,7 @@ impl Image {
         }
     }
 
-    /// Balde: preenche a área contígua de mesma cor. `bounds` = (x, y, w, h) limita a área.
+    /// Bucket: fills the contiguous area of the same color. `bounds` = (x, y, w, h) limits the area.
     pub fn flood_fill(&mut self, x: i32, y: i32, c: Rgba, bounds: Option<(i32, i32, i32, i32)>) {
         let (bx, by, bw, bh) = bounds.unwrap_or((0, 0, self.w as i32, self.h as i32));
         let ok = |x: i32, y: i32| x >= bx && y >= by && x < bx + bw && y < by + bh;
@@ -107,7 +107,7 @@ impl Image {
         }
     }
 
-    /// Preenche todos os pixels tocados por um polígono em coordenadas de pixel.
+    /// Fills every pixel touched by a polygon in pixel coordinates.
     pub fn fill_polygon(&mut self, poly: &[Vec2], c: Rgba) {
         if poly.len() < 3 {
             return;
@@ -132,7 +132,7 @@ impl Image {
         }
     }
 
-    /// Muda o tamanho da tela mantendo o conteúdo no canto superior esquerdo.
+    /// Resizes the canvas, keeping the content in the top-left corner.
     pub fn resize_canvas(&mut self, w: u32, h: u32) {
         let mut n = Image::new(w, h, [0; 4]);
         for y in 0..self.h.min(h) {
@@ -147,7 +147,7 @@ impl Image {
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_raw(self.w, self.h, self.px.clone())
-            .ok_or("imagem inválida")?
+            .ok_or(tr!("invalid image", "imagem inválida"))?
             .write_to(&mut out, image::ImageFormat::Png)
             .map_err(|e| e.to_string())?;
         Ok(out.into_inner())
@@ -185,7 +185,7 @@ pub fn dist_to_poly(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-/// Mapa de ocupação do atlas, usado para achar espaço livre para UVs novas.
+/// Atlas occupancy map, used to find free space for new UVs.
 pub struct Occupancy {
     pub w: u32,
     pub h: u32,
@@ -205,7 +205,7 @@ impl Occupancy {
         }
     }
 
-    /// Marca como ocupado todo pixel não transparente da imagem.
+    /// Marks every non-transparent pixel of the image as occupied.
     pub fn mark_opaque(&mut self, img: &Image) {
         for y in 0..self.h.min(img.h) {
             for x in 0..self.w.min(img.w) {
@@ -216,7 +216,7 @@ impl Occupancy {
         }
     }
 
-    /// O pixel está ocupado? Fora da área conta como ocupado.
+    /// Is the pixel occupied? Outside the area counts as occupied.
     pub fn get(&self, x: i32, y: i32) -> bool {
         x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || self.grid[(y as u32 * self.w + x as u32) as usize]
     }
@@ -233,7 +233,7 @@ impl Occupancy {
         self.h = h;
     }
 
-    /// Primeiro retângulo livre de w×h, varrendo de cima para baixo.
+    /// First free w×h rectangle, scanning from top to bottom.
     pub fn find(&self, w: u32, h: u32) -> Option<(u32, u32)> {
         if w > self.w || h > self.h {
             return None;

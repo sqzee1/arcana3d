@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compila o Arcana 3D e instala para o usuário atual: binário, ícone e
-# entrada no menu de aplicativos. Rode de novo depois de alterar o código.
+# Builds Arcana 3D and installs it for the current user: binary, icon and
+# application menu entry. Run it again after changing the code.
 set -eu
 cd "$(dirname "$0")"
 
@@ -17,16 +17,19 @@ cat > "$APPS/arcana3d.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Arcana 3D
-GenericName=Editor 3D low poly
-Comment=Modelagem low poly com pintura em pixel art
+GenericName=Low-poly 3D editor
+GenericName[pt_BR]=Editor 3D low poly
+Comment=Low-poly modeling with pixel-art painting
+Comment[pt_BR]=Modelagem low poly com pintura em pixel art
 Exec="$BIN/arcana3d"
 Icon=arcana3d
 Terminal=false
 Categories=Graphics;3DGraphics;
-Keywords=3d;pixel;pixelart;lowpoly;modelagem;textura;
+Keywords=3d;pixel;pixelart;lowpoly;modeling;texture;
+Keywords[pt_BR]=3d;pixel;pixelart;lowpoly;modelagem;textura;
 StartupWMClass=arcana3d
 DESKTOP
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" 2>/dev/null || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-echo "Arcana 3D instalado: $BIN/arcana3d"
+echo "Arcana 3D installed: $BIN/arcana3d"

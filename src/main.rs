@@ -1,4 +1,7 @@
-//! Arcana 3D — editor low poly com pintura em pixel art.
+//! Arcana 3D — low-poly 3D editor with pixel-art painting.
+
+#[macro_use]
+mod i18n;
 
 mod app;
 mod camera;

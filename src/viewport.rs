@@ -1,4 +1,4 @@
-//! Viewport 3D: navegação, seleção, gizmos, pintura direta no modelo e tiles.
+//! 3D viewport: navigation, selection, gizmos, direct painting on the model and tiles.
 
 use crate::app::{App, Drag, Elem, FillMode, PaintMark, Tool};
 use crate::camera::View;
@@ -15,7 +15,7 @@ const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 const GIZMO_PX: f32 = 84.0;
 const ORANGE: [f32; 4] = [1.0, 0.56, 0.12, 1.0];
 
-/// Converte uma cor sRGB (0..1) para o espaço linear usado no alvo de render.
+/// Converts an sRGB color (0..1) to the linear space used by the render target.
 fn lin(c: [f32; 4]) -> [f32; 4] {
     [c[0].powf(2.2), c[1].powf(2.2), c[2].powf(2.2), c[3]]
 }
@@ -69,9 +69,9 @@ impl App {
         }
         if resp.hovered() || resp.is_pointer_button_down_on() {
             if scroll != 0.0 && rmb {
-                // Botão direito segurado + roda: muda a velocidade do voo (WASD).
+                // Right button held + wheel: changes the fly speed (WASD).
                 self.fly_speed = (self.fly_speed * (scroll * 0.004).exp()).clamp(0.5, 60.0);
-                self.status = format!("Velocidade da câmera: {:.1}", self.fly_speed);
+                self.status = trf!("Camera speed: {:.1}", "Velocidade da câmera: {:.1}", self.fly_speed);
             } else if scroll != 0.0 {
                 self.cam.zoom((-scroll * 0.0025).exp());
             }
@@ -139,12 +139,12 @@ impl App {
             }
             _ => {
                 painter.rect_filled(rect, 0.0, Color32::from_rgb(40, 20, 20));
-                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "GPU indisponível (wgpu não iniciou)", egui::FontId::proportional(16.0), Color32::WHITE);
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, tr!("GPU unavailable (wgpu failed to start)", "GPU indisponível (wgpu não iniciou)"), egui::FontId::proportional(16.0), Color32::WHITE);
             }
         }
 
         self.draw_gizmo(&painter, &view);
-        // Guia da linha reta (Shift) a partir do último pixel pintado.
+        // Straight-line guide (Shift) from the last painted pixel.
         if matches!(self.tool, Tool::Pencil | Tool::Eraser) && mods.shift && self.hover.is_some() {
             if let (Some(m), Some(p)) = (self.last_paint, pointer) {
                 if let Some(a) = view.project(m.pos) {
@@ -163,16 +163,16 @@ impl App {
 
     fn view_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let theme = *self.theme();
-        // Barra flutuante à esquerda: modo de seleção.
+        // Floating bar on the left: selection mode.
         let left = Rect::from_min_size(rect.left_top() + egui::vec2(10.0, 10.0), egui::vec2(300.0, 32.0));
         let mut lc = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
         egui::Frame::new().fill(crate::theme::c(theme.header).gamma_multiply(0.92)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::same(4)).show(&mut lc, |ui| {
             let mut mode = self.sel_mode;
             let items = [
-                (SelMode::Object, "Objeto", "Selecionar objetos inteiros (tecla 1)"),
-                (SelMode::Face, "Face", "Selecionar faces (tecla 2)"),
-                (SelMode::Edge, "Aresta", "Selecionar arestas (tecla 3)"),
-                (SelMode::Vertex, "Vértice", "Selecionar vértices (tecla 4)"),
+                (SelMode::Object, tr!("Object", "Objeto"), tr!("Select whole objects (key 1)", "Selecionar objetos inteiros (tecla 1)")),
+                (SelMode::Face, tr!("Face", "Face"), tr!("Select faces (key 2)", "Selecionar faces (tecla 2)")),
+                (SelMode::Edge, tr!("Edge", "Aresta"), tr!("Select edges (key 3)", "Selecionar arestas (tecla 3)")),
+                (SelMode::Vertex, tr!("Vertex", "Vértice"), tr!("Select vertices (key 4)", "Selecionar vértices (tecla 4)")),
             ];
             if crate::ui::segmented(ui, &theme, &mut mode, &items, 280.0) {
                 self.set_mode(mode);
@@ -182,29 +182,29 @@ impl App {
         let mut outer = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::right_to_left(egui::Align::Center)));
         egui::Frame::new().fill(crate::theme::c(theme.header).gamma_multiply(0.92)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::same(4)).show(&mut outer, |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let ortho = if self.cam.ortho { "Ortográfica" } else { "Perspectiva" };
-            if ui.button(ortho).on_hover_text("Alterna entre perspectiva e ortográfica").clicked() {
+            let ortho = if self.cam.ortho { tr!("Orthographic", "Ortográfica") } else { tr!("Perspective", "Perspectiva") };
+            if ui.button(ortho).on_hover_text(tr!("Toggles between perspective and orthographic", "Alterna entre perspectiva e ortográfica")).clicked() {
                 self.cam.ortho = !self.cam.ortho;
             }
-            if ui.button("Topo").clicked() {
+            if ui.button(tr!("Top", "Topo")).clicked() {
                 self.cam.yaw = 0.0;
                 self.cam.pitch = 1.57;
             }
-            if ui.button("Lado").clicked() {
+            if ui.button(tr!("Side", "Lado")).clicked() {
                 self.cam.yaw = PI / 2.0;
                 self.cam.pitch = 0.0;
             }
-            if ui.button("Frente").clicked() {
+            if ui.button(tr!("Front", "Frente")).clicked() {
                 self.cam.yaw = 0.0;
                 self.cam.pitch = 0.0;
             }
-            if ui.button("Enquadrar").on_hover_text("Centraliza a câmera na seleção (F)").clicked() {
+            if ui.button(tr!("Frame", "Enquadrar")).on_hover_text(tr!("Centers the camera on the selection (F)", "Centraliza a câmera na seleção (F)")).clicked() {
                 self.frame_view();
             }
         });
     }
 
-    // ---------------------------------------------------------------- seleção e gizmo
+    // ---------------------------------------------------------------- selection and gizmo
 
     fn gizmo_pivot(&self) -> Option<Vec3> {
         if let Drag::Gizmo { pivot, .. } = &self.drag {
@@ -224,7 +224,7 @@ impl App {
         (lo.x <= hi.x).then(|| (lo + hi) * 0.5)
     }
 
-    /// Qual alça do gizmo está sob o ponteiro: Some(None) = centro, Some(Some(eixo)).
+    /// Which gizmo handle is under the pointer: Some(None) = center, Some(Some(axis)).
     fn gizmo_hit(&self, view: &View, pos: Pos2) -> Option<Option<usize>> {
         let pivot = self.gizmo_pivot()?;
         let c = view.project(pivot)?;
@@ -275,7 +275,7 @@ impl App {
                     }
                     self.push_undo();
                     let locks = if self.lock_texel { self.doc.lock_faces(&verts) } else { Vec::new() };
-                    // Com pouca coisa travada dá para refazer a textura a cada quadro do arrasto.
+                    // With few locked faces the texture can be rebuilt on every frame of the drag.
                     let live = (locks.len() as u64) * (self.doc.tex.w as u64 * self.doc.tex.h as u64) <= 8_000_000;
                     self.drag =
                         Drag::Gizmo { handle, start, pivot, orig, changed: false, locks, live, tex0: self.doc.tex.clone(), allocs0: self.doc.allocs.clone() };
@@ -323,7 +323,7 @@ impl App {
             let snap = self.snap != mods.command;
             let l = GIZMO_PX * view.world_per_point(pivot);
             let d = p - start;
-            // Quanto o ponteiro andou ao longo do eixo projetado, em "comprimentos de alça".
+            // How far the pointer moved along the projected axis, in "handle lengths".
             let along = |k: usize| -> f32 {
                 match (view.project(pivot), view.project(pivot + AXES[k] * l)) {
                     (Some(c), Some(e)) => {
@@ -341,7 +341,7 @@ impl App {
                     if snap {
                         amount = (amount / step).round() * step;
                     }
-                    msg = format!("Mover {}: {:+.3}", AXIS_NAMES[k], amount);
+                    msg = trf!("Move {}: {:+.3}", "Mover {}: {:+.3}", AXIS_NAMES[k], amount);
                     let delta = AXES[k] * amount;
                     Box::new(move |q| q + delta)
                 }
@@ -351,7 +351,7 @@ impl App {
                     if snap {
                         delta = (delta / step).round() * step;
                     }
-                    msg = format!("Mover: {:+.3}  {:+.3}  {:+.3}", delta.x, delta.y, delta.z);
+                    msg = trf!("Move: {:+.3}  {:+.3}  {:+.3}", "Mover: {:+.3}  {:+.3}  {:+.3}", delta.x, delta.y, delta.z);
                     Box::new(move |q| q + delta)
                 }
                 (Tool::Rotate, Some(k)) => {
@@ -372,7 +372,7 @@ impl App {
                         let s = self.angle_step.to_radians();
                         ang = (ang / s).round() * s;
                     }
-                    msg = format!("Girar {}: {:+.1}°", AXIS_NAMES[k], ang.to_degrees());
+                    msg = trf!("Rotate {}: {:+.1}°", "Girar {}: {:+.1}°", AXIS_NAMES[k], ang.to_degrees());
                     let q = Quat::from_axis_angle(AXES[k], ang);
                     Box::new(move |v| pivot + q * (v - pivot))
                 }
@@ -389,11 +389,11 @@ impl App {
                     match handle {
                         Some(k) => {
                             s[k] = factor;
-                            msg = format!("Escalar {}: {:.3}×", AXIS_NAMES[k], factor);
+                            msg = trf!("Scale {}: {:.3}×", "Escalar {}: {:.3}×", AXIS_NAMES[k], factor);
                         }
                         None => {
                             s = Vec3::splat(factor);
-                            msg = format!("Escalar: {:.3}×", factor);
+                            msg = trf!("Scale: {:.3}×", "Escalar: {:.3}×", factor);
                         }
                     }
                     Box::new(move |v| pivot + (v - pivot) * s)
@@ -433,7 +433,7 @@ impl App {
         self.doc.raycast(ro, rd, false).map_or(false, |(_, h)| h.t < d - 0.01 - d * 0.003)
     }
 
-    /// Elemento (do modo de seleção atual) sob o ponteiro.
+    /// Element (of the current selection mode) under the pointer.
     fn element_at(&self, view: &View, pos: Pos2) -> Option<Elem> {
         let (ro, rd) = view.ray(pos);
         match self.sel_mode {
@@ -557,7 +557,7 @@ impl App {
                 painter.circle_filled(c, 3.0, Color32::WHITE);
             }
             _ => {
-                // Desenha primeiro os eixos que apontam para longe da câmera.
+                // Draw the axes pointing away from the camera first.
                 let mut order = [0usize, 1, 2];
                 order.sort_by(|a, b| AXES[*a].dot(view.forward).partial_cmp(&AXES[*b].dot(view.forward)).unwrap().reverse());
                 for k in order {
@@ -584,7 +584,7 @@ impl App {
         }
     }
 
-    // ---------------------------------------------------------------- pintura 3D
+    // ---------------------------------------------------------------- 3D painting
 
     fn handle_paint(&mut self, view: &View, pointer: Option<Pos2>, mods: egui::Modifiers, pressed: bool, down: bool, released: bool) {
         if pressed {
@@ -630,18 +630,18 @@ impl App {
         let c = self.doc.tex.get(x, y);
         if c[3] > 0 {
             self.color = [c[0], c[1], c[2], 255];
-            self.say(format!("Cor capturada: #{:02x}{:02x}{:02x}", c[0], c[1], c[2]));
+            self.say(trf!("Color picked: #{:02x}{:02x}{:02x}", "Cor capturada: #{:02x}{:02x}{:02x}", c[0], c[1], c[2]));
         }
     }
 
-    /// Linha reta do último pixel pintado até o ponteiro (Shift+clique, como no Aseprite).
+    /// Straight line from the last painted pixel to the pointer (Shift+click, like in Aseprite).
     fn paint_line_to(&mut self, view: &View, pos: Pos2) {
         let Some(mark) = self.last_paint else { return };
         let (ro, rd) = view.ray(pos);
         let Some((oi, hit)) = self.doc.raycast(ro, rd, self.cull) else { return };
         let same_face = mark.obj == oi && mark.face == hit.face && self.symmetry.is_none();
         if same_face {
-            // Mesma face: linha perfeita, pixel a pixel, direto na textura.
+            // Same face: perfect pixel-by-pixel line, straight onto the texture.
             let face = &self.doc.objects[oi].mesh.faces[hit.face];
             let r = crate::doc::uv_rect(&face.uv);
             let clip = Some((r.0, r.1, r.2 - r.0, r.3 - r.1));
@@ -652,7 +652,7 @@ impl App {
             self.tex_dirty = true;
             return;
         }
-        // Faces diferentes: segue a reta vista pela câmera, passando por cima das quinas.
+        // Different faces: follow the line as seen by the camera, wrapping over the corners.
         let (a, b) = (mark.pos, hit.pos);
         let steps = match (view.project(a), view.project(b)) {
             (Some(sa), Some(sb)) => (sa.distance(sb) / 0.75).ceil().clamp(1.0, 4000.0) as i32,
@@ -665,7 +665,7 @@ impl App {
         }
     }
 
-    /// Centro do espelho de pintura para um objeto.
+    /// Center of the paint mirror for an object.
     pub fn sym_center(&self, oi: usize) -> Vec3 {
         if self.sym_origin {
             return Vec3::ZERO;
@@ -694,7 +694,7 @@ impl App {
         }
     }
 
-    /// Aplica a ferramenta de pintura atual no ponto atingido.
+    /// Applies the current paint tool at the hit point.
     pub fn stamp(&mut self, oi: usize, hit: &Hit) {
         let (x, y) = (hit.uv.x.floor() as i32, hit.uv.y.floor() as i32);
         let face = self.doc.objects[oi].mesh.faces[hit.face].clone();
@@ -716,7 +716,7 @@ impl App {
 
     // ---------------------------------------------------------------- tiles
 
-    /// Célula do plano de trabalho sob o ponteiro: (cantos do quad, chave da célula).
+    /// Work-plane cell under the pointer: (quad corners, cell key).
     fn tile_cell(&self, view: &View, pos: Pos2) -> Option<([Vec3; 4], [i32; 3])> {
         let (ro, rd) = view.ray(pos);
         let a = self.plane_axis;
@@ -741,7 +741,7 @@ impl App {
         Some(([o, o + u * cw, o + u * cw + v * ch, o + v * ch], [ia as i32, ib as i32, sign as i32]))
     }
 
-    /// UVs do tile selecionado na ordem (baixo-esq, baixo-dir, cima-dir, cima-esq).
+    /// UVs of the selected tile in order (bottom-left, bottom-right, top-right, top-left).
     fn tile_uvs(&self) -> [Vec2; 4] {
         let [x, y, w, h] = self.tile_sel.map(|v| v as f32);
         let mut uv = [Vec2::new(x, y + h), Vec2::new(x + w, y + h), Vec2::new(x + w, y), Vec2::new(x, y)];
@@ -821,14 +821,14 @@ impl App {
     fn handle_tile(&mut self, view: &View, pointer: Option<Pos2>, mods: egui::Modifiers, pressed: bool, down: bool, released: bool) {
         let Some(p) = pointer else { return };
         if pressed && mods.alt {
-            // Alt+clique: leva o plano de trabalho para a face clicada.
+            // Alt+click: moves the work plane to the clicked face.
             if let Some((o, h)) = self.hover {
                 let n = self.doc.objects[o].mesh.face_normal(h.face).abs();
                 let a = if n.x >= n.y && n.x >= n.z { 0 } else if n.y >= n.z { 1 } else { 2 };
                 let ppu = self.doc.ppu as f32;
                 self.plane_axis = a;
                 self.plane_offset = (h.pos[a] * ppu).round() / ppu;
-                self.say(format!("Plano de trabalho: {} = {}", AXIS_NAMES[a], self.plane_offset));
+                self.say(trf!("Work plane: {} = {}", "Plano de trabalho: {} = {}", AXIS_NAMES[a], self.plane_offset));
             }
             return;
         }
@@ -875,7 +875,7 @@ impl App {
         }
     }
 
-    // ---------------------------------------------------------------- cena
+    // ---------------------------------------------------------------- scene
 
     fn build_scene(&self, view: &View, ppp: f32) -> Scene {
         let mut scene = Scene { vp: view.vp, lighting: self.lighting, cull: self.cull, ..Default::default() };
@@ -899,7 +899,7 @@ impl App {
                 };
                 let c = f.uv.iter().copied().sum::<Vec2>() / f.uv.len() as f32;
                 let vert = |k: usize| {
-                    // Encolhe a UV um fio de cabelo para o nearest não vazar no texel vizinho.
+                    // Shrink the UV by a hair so nearest sampling doesn't bleed into the neighboring texel.
                     let uv = f.uv[k] + (c - f.uv[k]).signum() * 0.02;
                     MeshVertex { pos: o.mesh.verts[f.v[k] as usize].to_array(), normal: n.to_array(), uv: [uv.x / tw, uv.y / th], tint }
                 };
@@ -930,7 +930,7 @@ impl App {
             }
         };
 
-        // Grade no plano de trabalho.
+        // Grid on the work plane.
         if self.show_grid {
             let a = self.plane_axis;
             let (u, v) = (AXES[(a + 1) % 3], AXES[(a + 2) % 3]);
@@ -949,7 +949,7 @@ impl App {
             }
         }
 
-        // Arestas e vértices.
+        // Edges and vertices.
         let wire = self.show_wire || (edit && self.sel_mode != SelMode::Object);
         let wire_color = lin([0.04, 0.05, 0.08, 0.55]);
         for (oi, o) in self.doc.objects.iter().enumerate().filter(|(_, o)| o.visible) {
@@ -987,7 +987,7 @@ impl App {
             }
         }
 
-        // Realce do elemento sob o ponteiro.
+        // Highlight of the element under the pointer.
         let white = lin([1.0, 1.0, 1.0, 0.9]);
         match self.hover_elem {
             Some(Elem::Face(o, f)) => {
@@ -1020,7 +1020,7 @@ impl App {
             None => {}
         }
 
-        // Contorno do(s) texel(s) sob o pincel.
+        // Outline of the texel(s) under the brush.
         if self.tool.is_paint() {
             if let Some((oi, h)) = self.hover {
                 let m = &self.doc.objects[oi].mesh;
@@ -1049,7 +1049,7 @@ impl App {
             }
         }
 
-        // Prévia do tile no plano de trabalho.
+        // Tile preview on the work plane.
         if let Some(c) = self.tile_preview {
             let fill = lin([1.0, 1.0, 1.0, 0.22]);
             for k in [0, 1, 2, 0, 2, 3] {

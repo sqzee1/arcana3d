@@ -1,4 +1,4 @@
-//! Geradores de formas básicas. Todas centradas na origem; `size` é o tamanho total.
+//! Basic shape generators. All centered on the origin; `size` is the full size.
 
 use crate::mesh::{Face, Mesh};
 use glam::Vec3;
@@ -23,15 +23,15 @@ impl Prim {
 
     pub fn label(self) -> &'static str {
         match self {
-            Prim::Cube => "Cubo",
-            Prim::Plane => "Plano",
-            Prim::Wedge => "Rampa",
-            Prim::Pyramid => "Pirâmide",
-            Prim::Cylinder => "Cilindro",
-            Prim::Cone => "Cone",
-            Prim::Sphere => "Esfera",
-            Prim::Torus => "Toro (anel)",
-            Prim::Stairs => "Escada",
+            Prim::Cube => tr!("Cube", "Cubo"),
+            Prim::Plane => tr!("Plane", "Plano"),
+            Prim::Wedge => tr!("Wedge", "Rampa"),
+            Prim::Pyramid => tr!("Pyramid", "Pirâmide"),
+            Prim::Cylinder => tr!("Cylinder", "Cilindro"),
+            Prim::Cone => tr!("Cone", "Cone"),
+            Prim::Sphere => tr!("Sphere", "Esfera"),
+            Prim::Torus => tr!("Torus (ring)", "Toro (anel)"),
+            Prim::Stairs => tr!("Stairs", "Escada"),
         }
     }
 
@@ -106,8 +106,8 @@ pub fn wedge(size: Vec3) -> Mesh {
         Vec3::new(-h.x, h.y, -h.z),
     ];
     quad(&mut m, 3, 2, 1, 0); // base
-    quad(&mut m, 2, 3, 5, 4); // costas
-    quad(&mut m, 0, 1, 4, 5); // rampa
+    quad(&mut m, 2, 3, 5, 4); // back
+    quad(&mut m, 0, 1, 4, 5); // slope
     m.faces.push(Face::new(vec![1, 2, 4]));
     m.faces.push(Face::new(vec![3, 0, 5]));
     finish(m)
@@ -215,7 +215,7 @@ pub fn torus(size: Vec3, n: u32, minor: u32) -> Mesh {
     finish(m)
 }
 
-/// Adiciona um quad solto, orientado para que a normal concorde com `hint`.
+/// Adds a loose quad, oriented so its normal agrees with `hint`.
 fn quad_facing(m: &mut Mesh, p: [Vec3; 4], hint: Vec3) {
     let base = m.verts.len() as u32;
     m.verts.extend(p);
@@ -227,7 +227,7 @@ fn quad_facing(m: &mut Mesh, p: [Vec3; 4], hint: Vec3) {
     }
 }
 
-/// Escada maciça: o degrau mais alto fica em -Z e desce em direção a +Z.
+/// Solid staircase: the highest step is at -Z and it descends toward +Z.
 pub fn stairs(size: Vec3, steps: u32) -> Mesh {
     let h = size * 0.5;
     let steps = steps.max(2);

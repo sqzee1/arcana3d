@@ -1,8 +1,8 @@
-//! Tons derivados de uma cor: rampa de sombra/luz e vizinhos de matiz.
+//! Shades derived from a color: shadow/light ramp and hue neighbors.
 
 use crate::texture::Rgba;
 
-/// RGB (0..255) -> (matiz em graus, saturação 0..1, valor 0..1).
+/// RGB (0..255) -> (hue in degrees, saturation 0..1, value 0..1).
 pub fn rgb_to_hsv(c: Rgba) -> (f32, f32, f32) {
     let (r, g, b) = (c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
     let max = r.max(g).max(b);
@@ -37,7 +37,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgba {
     [q(r), q(g), q(b), 255]
 }
 
-/// Leva a matiz `h` em direção a `target` por no máximo `amount` graus.
+/// Moves hue `h` toward `target` by at most `amount` degrees.
 fn hue_toward(h: f32, target: f32, amount: f32) -> f32 {
     let d = (target - h + 540.0).rem_euclid(360.0) - 180.0;
     h + d.clamp(-amount, amount)
@@ -45,9 +45,9 @@ fn hue_toward(h: f32, target: f32, amount: f32) -> f32 {
 
 pub const RAMP: usize = 9;
 
-/// Rampa de 9 tons com a cor base no meio: à esquerda sombras (mais escuras,
-/// mais saturadas, puxando para o azul), à direita luzes (mais claras, menos
-/// saturadas, puxando para o amarelo) — o jeito clássico de sombrear pixel art.
+/// 9-shade ramp with the base color in the middle: shadows on the left (darker,
+/// more saturated, shifting toward blue), highlights on the right (lighter, less
+/// saturated, shifting toward yellow) — the classic way to shade pixel art.
 pub fn ramp(base: Rgba) -> [Rgba; RAMP] {
     let (h, s, v) = rgb_to_hsv(base);
     let gray = s < 0.04;
@@ -71,7 +71,7 @@ pub fn ramp(base: Rgba) -> [Rgba; RAMP] {
     out
 }
 
-/// Mesma luz e saturação, matiz girada: -45°, -30°, -15°, base, +15°, +30°, +45°.
+/// Same value and saturation, rotated hue: -45°, -30°, -15°, base, +15°, +30°, +45°.
 pub fn neighbors(base: Rgba) -> [Rgba; 7] {
     let (h, s, v) = rgb_to_hsv(base);
     let mut out = [base; 7];

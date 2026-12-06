@@ -1,5 +1,5 @@
-//! Malha poligonal (triângulos, quads e n-gons convexos) com UV por canto.
-//! As UVs ficam em pixels da textura, assim redimensionar o atlas não quebra nada.
+//! Polygon mesh (triangles, quads and convex n-gons) with per-corner UVs.
+//! UVs are stored in texture pixels, so resizing the atlas doesn't break anything.
 
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ pub struct Mesh {
 pub struct Hit {
     pub t: f32,
     pub face: usize,
-    /// Índice do triângulo no leque da face (cantos 0, tri, tri+1).
+    /// Index of the triangle in the face's fan (corners 0, tri, tri+1).
     pub tri: usize,
     pub uv: Vec2,
     pub pos: Vec3,
@@ -55,8 +55,8 @@ pub fn edge_key(a: u32, b: u32) -> (u32, u32) {
     }
 }
 
-/// Base (u, v) de uma face a partir da normal: u aponta para a direita de quem
-/// olha a face de frente, v aponta para "cima".
+/// (u, v) basis of a face from its normal: u points to the right of someone
+/// looking at the face head-on, v points "up".
 pub fn face_basis(n: Vec3) -> (Vec3, Vec3) {
     let up = if n.y.abs() > 0.9 {
         if n.y > 0.0 {
@@ -72,8 +72,8 @@ pub fn face_basis(n: Vec3) -> (Vec3, Vec3) {
     (u, v)
 }
 
-/// Ajuste linear (mínimos quadrados) de pontos 2D locais para UV, em torno das médias.
-/// Devolve as duas colunas da matriz: uv ≈ média_uv + c0·dx + c1·dy.
+/// Linear (least-squares) fit from local 2D points to UV, around the means.
+/// Returns the two matrix columns: uv ≈ mean_uv + c0·dx + c1·dy.
 pub fn fit_linear(loc: &[Vec2], uv: &[Vec2]) -> Option<(Vec2, Vec2)> {
     let n = loc.len().min(uv.len());
     if n < 3 {
@@ -197,7 +197,7 @@ impl Mesh {
         out
     }
 
-    /// Junta outra malha nesta. Retorna (offset de vértices, offset de faces).
+    /// Appends another mesh to this one. Returns (vertex offset, face offset).
     pub fn append(&mut self, other: &Mesh) -> (u32, usize) {
         let vo = self.verts.len() as u32;
         let fo = self.faces.len();
@@ -208,7 +208,7 @@ impl Mesh {
         (vo, fo)
     }
 
-    /// Remove vértices sem uso.
+    /// Removes unused vertices.
     pub fn compact(&mut self) {
         let mut used = vec![false; self.verts.len()];
         for f in &self.faces {
@@ -232,7 +232,7 @@ impl Mesh {
         self.verts = nv;
     }
 
-    /// Remove cantos repetidos e faces degeneradas.
+    /// Removes repeated corners and degenerate faces.
     pub fn cleanup_faces(&mut self) {
         for f in &mut self.faces {
             let mut i = 0;
@@ -255,7 +255,7 @@ impl Mesh {
         });
     }
 
-    /// Solda vértices mais próximos que `eps`. Retorna quantos foram fundidos.
+    /// Welds vertices closer than `eps`. Returns how many were merged.
     pub fn weld(&mut self, eps: f32, only: Option<&HashSet<u32>>) -> usize {
         let eps = eps.max(1e-7);
         let inv = 1.0 / eps;
@@ -305,8 +305,8 @@ impl Mesh {
         merged
     }
 
-    /// Remove pares de faces coincidentes (mesmos vértices), típicas do interior
-    /// de duas peças encostadas. Retorna quantas faces saíram.
+    /// Removes pairs of coincident faces (same vertices), typical of the inside
+    /// of two pieces touching each other. Returns how many faces were removed.
     pub fn remove_internal_faces(&mut self) -> usize {
         let mut groups: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
         for (i, f) in self.faces.iter().enumerate() {
@@ -351,7 +351,7 @@ impl Mesh {
         self.compact();
     }
 
-    /// Extruda um grupo de faces. Retorna (faces do topo, faces laterais novas).
+    /// Extrudes a group of faces. Returns (top faces, new side faces).
     pub fn extrude(&mut self, faces: &[usize], offset: Vec3) -> (Vec<usize>, Vec<usize>) {
         let fset: HashSet<usize> = faces.iter().copied().filter(|f| *f < self.faces.len()).collect();
         let mut directed: HashSet<(u32, u32)> = HashSet::new();
@@ -390,8 +390,8 @@ impl Mesh {
         (order, sides)
     }
 
-    /// Extruda arestas soltas (de borda) continuando a superfície vizinha.
-    /// Retorna (faces novas, arestas novas na ponta).
+    /// Extrudes loose (boundary) edges, continuing the neighbouring surface.
+    /// Returns (new faces, new edges at the tip).
     pub fn extrude_edges(&mut self, edges: &[(u32, u32)], dist: f32) -> (Vec<usize>, Vec<(u32, u32)>) {
         let mut directed: HashMap<(u32, u32), usize> = HashMap::new();
         for (fi, f) in self.faces.iter().enumerate() {
@@ -406,7 +406,7 @@ impl Mesh {
             if a as usize >= self.verts.len() || b as usize >= self.verts.len() || a == b {
                 continue;
             }
-            // (x -> y) no sentido em que a face vizinha percorre a aresta.
+            // (x -> y) in the direction the neighbouring face walks the edge.
             let (x, y, face) = match (directed.get(&(a, b)), directed.get(&(b, a))) {
                 (Some(f), _) => (a, b, Some(*f)),
                 (None, Some(f)) => (b, a, Some(*f)),
@@ -443,7 +443,7 @@ impl Mesh {
         (faces, tips)
     }
 
-    /// Inset individual por face. As faces novas reaproveitam a mesma região de textura.
+    /// Per-face individual inset. The new faces reuse the same texture region.
     pub fn inset(&mut self, faces: &[usize], t: f32) -> Vec<usize> {
         let mut created = Vec::new();
         for &fi in faces {
@@ -475,7 +475,7 @@ impl Mesh {
         created
     }
 
-    /// Insere um vértice no meio de cada aresta dada, em todas as faces que a usam.
+    /// Inserts a vertex in the middle of each given edge, in every face that uses it.
     pub fn split_edges(&mut self, edges: &[(u32, u32)]) -> Vec<u32> {
         let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
         for &(a, b) in edges {
@@ -513,8 +513,8 @@ impl Mesh {
         }
     }
 
-    /// Subdivide faces em quads a partir do centro. Mantém a malha fechada
-    /// inserindo os pontos médios também nas faces vizinhas.
+    /// Subdivides faces into quads from the center. Keeps the mesh closed
+    /// by also inserting the midpoints into neighbouring faces.
     pub fn subdivide(&mut self, faces: &[usize]) -> Vec<usize> {
         let fset: HashSet<usize> = faces.iter().copied().filter(|f| *f < self.faces.len()).collect();
         let mut order: Vec<usize> = fset.iter().copied().collect();
@@ -619,7 +619,7 @@ impl Mesh {
         self.compact();
     }
 
-    /// Corta uma face ligando dois vértices dela. Retorna true se cortou.
+    /// Cuts a face by connecting two of its vertices. Returns true if it cut.
     pub fn connect_verts(&mut self, a: u32, b: u32) -> bool {
         for fi in 0..self.faces.len() {
             let f = &self.faces[fi];
@@ -655,7 +655,7 @@ impl Mesh {
         false
     }
 
-    /// Cria uma face a partir de vértices soltos (ordena em volta do centro).
+    /// Creates a face from loose vertices (sorted around the center).
     pub fn make_face(&mut self, verts: &[u32]) -> Option<usize> {
         let mut vs: Vec<u32> = verts.to_vec();
         vs.sort_unstable();
@@ -683,7 +683,7 @@ impl Mesh {
         let mut order: Vec<(f32, u32)> = vs.iter().zip(&pts).map(|(i, p)| ((*p - c).dot(ay).atan2((*p - c).dot(ax)), *i)).collect();
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut loopv: Vec<u32> = order.iter().map(|o| o.1).collect();
-        // Orientação: arestas compartilhadas devem correr em sentido oposto ao do vizinho.
+        // Orientation: shared edges must run opposite to the neighbour's.
         let mut directed: HashSet<(u32, u32)> = HashSet::new();
         for f in &self.faces {
             let k = f.v.len();
@@ -716,7 +716,7 @@ impl Mesh {
         Some(self.faces.len() - 1)
     }
 
-    /// Ponto 3D da face que corresponde a uma posição na textura (em pixels).
+    /// 3D point on the face that corresponds to a texture position (in pixels).
     pub fn uv_to_pos(&self, fi: usize, uv: Vec2) -> Option<Vec3> {
         let f = self.faces.get(fi)?;
         let mut best: Option<(f32, Vec3)> = None;
@@ -729,7 +729,7 @@ impl Mesh {
             let d = uv - f.uv[0];
             let s = (d.x * e2.y - d.y * e2.x) / det;
             let t = (e1.x * d.y - e1.y * d.x) / det;
-            // Quanto o ponto está fora do triângulo (0 = dentro).
+            // How far the point is outside the triangle (0 = inside).
             let out = (-s).max(-t).max(s + t - 1.0).max(0.0);
             let (p0, p1, p2) = (self.verts[f.v[0] as usize], self.verts[f.v[k] as usize], self.verts[f.v[k + 1] as usize]);
             let pos = p0 + (p1 - p0) * s + (p2 - p0) * t;
@@ -740,8 +740,8 @@ impl Mesh {
         best.filter(|b| b.0 < 0.05).map(|b| b.1)
     }
 
-    /// É um sólido fechado? Aceita junções em T (comuns depois de booleanas):
-    /// toda aresta sem par exato precisa ter outra aresta oposta, colinear, por cima.
+    /// Is it a closed solid? Accepts T-junctions (common after booleans):
+    /// every edge without an exact pair must have another opposite, collinear edge over it.
     pub fn is_solid(&self) -> bool {
         let mut directed: HashSet<(u32, u32)> = HashSet::new();
         for f in &self.faces {
@@ -777,15 +777,15 @@ impl Mesh {
         })
     }
 
-    /// Tenta fundir a face `fj` na face `fi` pela aresta `i` de `fi` (e pelas arestas
-    /// vizinhas que as duas também compartilham). Só funde se forem coplanares, o
-    /// resultado for convexo e, com `check_uv`, a textura continuar igual.
+    /// Tries to merge face `fj` into face `fi` through edge `i` of `fi` (and through the
+    /// neighbouring edges the two also share). Only merges if they are coplanar, the
+    /// result is convex and, with `check_uv`, the texture stays the same.
     fn try_merge(&self, fi: usize, i: usize, fj: usize, uses: &[u32], check_uv: bool) -> Option<Face> {
         let (f, g) = (&self.faces[fi], &self.faces[fj]);
         let (n, m) = (f.v.len(), g.v.len());
         let (a, b) = (f.v[i], f.v[(i + 1) % n]);
         let j = (0..m).find(|&j| g.v[j] == b && g.v[(j + 1) % m] == a)?;
-        // A emenda pode ter vários segmentos seguidos: estende para os dois lados.
+        // The seam can have several consecutive segments: extend both ways.
         let max_len = n.min(m).checked_sub(2).filter(|l| *l >= 1)?;
         let (mut fwd, mut back) = (0usize, 0usize);
         while 1 + fwd + back < max_len && f.v[(i + 2 + fwd) % n] == g.v[(j + m - 1 - fwd) % m] {
@@ -795,11 +795,11 @@ impl Mesh {
             back += 1;
         }
         let len = 1 + fwd + back;
-        let s = (i + n - back) % n; // início da emenda em f
-        let e = (i + 1 + fwd) % n; // fim da emenda em f
-        let gs = (j + 1 + back) % m; // onde o início da emenda aparece em g
+        let s = (i + n - back) % n; // start of the seam in f
+        let e = (i + 1 + fwd) % n; // end of the seam in f
+        let gs = (j + 1 + back) % m; // where the start of the seam appears in g
         let chain: Vec<u32> = (0..=len).map(|k| f.v[(s + k) % n]).collect();
-        // Vértices do meio da emenda somem: só pode se ninguém mais precisar deles.
+        // Vertices in the middle of the seam disappear: only allowed if nobody else needs them.
         if chain[1..len].iter().any(|v| uses[*v as usize] != 2) {
             return None;
         }
@@ -818,7 +818,7 @@ impl Mesh {
             if (0..=len).any(|k| (f.uv[(s + k) % n] - g.uv[(gs + m - k) % m]).length() > 0.02) {
                 return None;
             }
-            // As duas faces precisam usar o mesmo mapeamento (afim) de textura.
+            // Both faces must use the same (affine) texture mapping.
             let x = (self.verts[b as usize] - pa).normalize_or_zero();
             let y = nf.cross(x);
             let local = |v: u32| {
@@ -864,7 +864,7 @@ impl Mesh {
                 if e0.dot(e1) < 0.0 {
                     return None;
                 }
-                // Vértice no meio de uma reta: sai, a não ser que outra face precise dele.
+                // Vertex in the middle of a straight line: removed, unless another face needs it.
                 let own = if v[k] == end_a || v[k] == end_b { 2 } else { 1 };
                 if uses[v[k] as usize] <= own {
                     continue;
@@ -876,8 +876,8 @@ impl Mesh {
         (out.v.len() >= 3).then_some(out)
     }
 
-    /// Remove vértices que ficaram no meio de uma reta em todas as faces que os usam
-    /// (sem mudar forma nem textura). `skip_uv[face]` dispensa a checagem de textura.
+    /// Removes vertices left in the middle of a straight line in every face that uses them
+    /// (without changing shape or texture). `skip_uv[face]` skips the texture check.
     fn dissolve_collinear(&mut self, skip_uv: &[bool]) -> usize {
         let mut by_vert: Vec<Vec<usize>> = vec![Vec::new(); self.verts.len()];
         for (fi, f) in self.faces.iter().enumerate() {
@@ -920,18 +920,18 @@ impl Mesh {
         removed
     }
 
-    /// Funde faces vizinhas coplanares que compartilham a mesma textura contínua.
-    /// Retorna quantas faces foram eliminadas.
+    /// Merges neighbouring coplanar faces that share the same continuous texture.
+    /// Returns how many faces were eliminated.
     pub fn merge_coplanar(&mut self) -> usize {
         let before = self.faces.len();
         self.merge_groups(true);
         before - self.faces.len()
     }
 
-    /// Funde faces vizinhas coplanares cujo contorno unido continua convexo.
-    /// Com `check_uv`, só funde quando a textura é contínua entre as duas; sem ele,
-    /// funde pela geometria e quem chama precisa refazer a UV das faces fundidas.
-    /// Devolve, para cada face resultante, os índices das faces originais que a formaram.
+    /// Merges neighbouring coplanar faces whose combined outline stays convex.
+    /// With `check_uv`, only merges when the texture is continuous across both; without it,
+    /// merges by geometry and the caller must redo the UVs of the merged faces.
+    /// Returns, for each resulting face, the indices of the original faces that formed it.
     pub fn merge_groups(&mut self, check_uv: bool) -> Vec<Vec<usize>> {
         let mut groups: Vec<Vec<usize>> = (0..self.faces.len()).map(|i| vec![i]).collect();
         let mut merged = false;
@@ -946,8 +946,8 @@ impl Mesh {
                 }
             }
             let mut any = false;
-            // `removed`: face absorvida por outra. `touched`: mudou nesta passada,
-            // então os índices de aresta do mapa não valem mais para ela.
+            // `removed`: face absorbed by another. `touched`: changed in this pass,
+            // so the map's edge indices are no longer valid for it.
             let mut removed = vec![false; self.faces.len()];
             let mut touched = vec![false; self.faces.len()];
             for fi in 0..self.faces.len() {
@@ -996,7 +996,7 @@ impl Mesh {
         groups
     }
 
-    /// Toda aresta é compartilhada por exatamente duas faces em sentidos opostos?
+    /// Is every edge shared by exactly two faces in opposite directions?
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_closed(&self) -> bool {
         let mut directed: HashMap<(u32, u32), i32> = HashMap::new();

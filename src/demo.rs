@@ -1,4 +1,4 @@
-//! Cena de exemplo: uma casinha low poly com textura em pixel art gerada por código.
+//! Example scene: a small low-poly house with procedurally generated pixel-art texture.
 
 use crate::doc::Document;
 use crate::mesh::Mesh;
@@ -23,7 +23,7 @@ fn rgb(h: u32) -> Rgba {
     [(h >> 16) as u8, (h >> 8) as u8, h as u8, 255]
 }
 
-/// Pinta cada face do objeto com um padrão: f(x, y, largura, altura, normal).
+/// Paints every face of the object with a pattern: f(x, y, width, height, normal).
 fn paint(doc: &mut Document, oi: usize, f: impl Fn(i32, i32, i32, i32, Vec3) -> Rgba) {
     for fi in 0..doc.objects[oi].mesh.faces.len() {
         let n = doc.objects[oi].mesh.face_normal(fi);
@@ -41,7 +41,7 @@ fn paint(doc: &mut Document, oi: usize, f: impl Fn(i32, i32, i32, i32, Vec3) -> 
 pub fn build() -> Document {
     let mut doc = Document::default();
 
-    let ground = doc.add_object("Chão", primitives::plane(Vec3::new(6.0, 0.0, 6.0)));
+    let ground = doc.add_object(tr!("Ground", "Chão"), primitives::plane(Vec3::new(6.0, 0.0, 6.0)));
     paint(&mut doc, ground, |x, y, _, _, _| {
         let path = (x - 48).abs() < 5 + (hash(0, y / 3) % 2) as i32 && y > 56;
         if path {
@@ -55,14 +55,14 @@ pub fn build() -> Document {
         }
     });
 
-    let walls = doc.add_object("Paredes", at(primitives::cube(Vec3::new(2.0, 1.25, 2.0)), Vec3::new(0.0, 0.625, 0.0)));
+    let walls = doc.add_object(tr!("Walls", "Paredes"), at(primitives::cube(Vec3::new(2.0, 1.25, 2.0)), Vec3::new(0.0, 0.625, 0.0)));
     paint(&mut doc, walls, |x, y, w, h, n| {
         if n.y.abs() > 0.5 {
             return rgb(0x8a6a4a);
         }
         let front = n.z > 0.5;
         if front && (x - w / 2).abs() < 4 && y >= h - 12 {
-            // porta
+            // door
             let edge = (x - w / 2).abs() == 3 || y == h - 12;
             return if edge { rgb(0x4a2c17) } else if x == w / 2 + 1 && y == h - 6 { rgb(0xffd541) } else { [rgb(0x7a4a26), rgb(0x8a5630)][(x % 2) as usize] };
         }
@@ -80,7 +80,7 @@ pub fn build() -> Document {
         }
     });
 
-    let roof = doc.add_object("Telhado", at(primitives::pyramid(Vec3::new(2.5, 1.0, 2.5)), Vec3::new(0.0, 1.75, 0.0)));
+    let roof = doc.add_object(tr!("Roof", "Telhado"), at(primitives::pyramid(Vec3::new(2.5, 1.0, 2.5)), Vec3::new(0.0, 1.75, 0.0)));
     paint(&mut doc, roof, |x, y, _, _, n| {
         if n.y < -0.5 {
             return rgb(0x73172d);
@@ -106,7 +106,7 @@ pub fn build() -> Document {
             _ => rgb(0x6f4526),
         }
     };
-    let trunk = doc.add_object("Tronco", at(primitives::cylinder(Vec3::new(0.375, 1.0, 0.375), 6), Vec3::new(-2.0, 0.5, 0.75)));
+    let trunk = doc.add_object(tr!("Trunk", "Tronco"), at(primitives::cylinder(Vec3::new(0.375, 1.0, 0.375), 6), Vec3::new(-2.0, 0.5, 0.75)));
     paint(&mut doc, trunk, wood);
 
     let leaves_pattern = |x: i32, y: i32, _: i32, _: i32, _: Vec3| match hash(x, y) % 7 {
@@ -114,12 +114,12 @@ pub fn build() -> Document {
         1 | 2 => rgb(0x1a7a3a),
         _ => rgb(0x2f9e44),
     };
-    let leaves = doc.add_object("Copa", at(primitives::cone(Vec3::new(1.5, 1.25, 1.5), 6), Vec3::new(-2.0, 1.5, 0.75)));
+    let leaves = doc.add_object(tr!("Canopy", "Copa"), at(primitives::cone(Vec3::new(1.5, 1.25, 1.5), 6), Vec3::new(-2.0, 1.5, 0.75)));
     paint(&mut doc, leaves, leaves_pattern);
-    let top = doc.add_object("Copa de cima", at(primitives::cone(Vec3::new(1.0, 1.0, 1.0), 6), Vec3::new(-2.0, 2.25, 0.75)));
+    let top = doc.add_object(tr!("Upper canopy", "Copa de cima"), at(primitives::cone(Vec3::new(1.0, 1.0, 1.0), 6), Vec3::new(-2.0, 2.25, 0.75)));
     paint(&mut doc, top, leaves_pattern);
 
-    let crate_ = doc.add_object("Caixote", at(primitives::cube(Vec3::splat(0.5)), Vec3::new(1.5, 0.25, 1.25)));
+    let crate_ = doc.add_object(tr!("Crate", "Caixote"), at(primitives::cube(Vec3::splat(0.5)), Vec3::new(1.5, 0.25, 1.25)));
     paint(&mut doc, crate_, |x, y, w, h, _| {
         let border = x == 0 || y == 0 || x == w - 1 || y == h - 1;
         if border {
@@ -131,7 +131,7 @@ pub fn build() -> Document {
         }
     });
 
-    let barrel = doc.add_object("Barril", at(primitives::cylinder(Vec3::new(0.5, 0.625, 0.5), 8), Vec3::new(2.125, 0.3125, 0.5)));
+    let barrel = doc.add_object(tr!("Barrel", "Barril"), at(primitives::cylinder(Vec3::new(0.5, 0.625, 0.5), 8), Vec3::new(2.125, 0.3125, 0.5)));
     paint(&mut doc, barrel, |x, y, _, h, n| {
         if n.y.abs() > 0.5 {
             return [rgb(0x8a5a30), rgb(0x9c6a3c)][((x / 2) % 2) as usize];

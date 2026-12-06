@@ -1,4 +1,4 @@
-//! Câmera orbital e conversões tela <-> mundo.
+//! Orbit camera and screen <-> world conversions.
 
 use eframe::egui::{Pos2, Rect};
 use glam::{Mat4, Vec3};
@@ -53,18 +53,18 @@ impl Camera {
         let (r, u) = (self.right(), self.up());
         self.target += (-r * dx + u * dy) * k;
     }
-    /// Distância para uma esfera de raio `radius` caber inteira na vista.
+    /// Distance at which a sphere of radius `radius` fits entirely in view.
     pub fn fit_dist(&self, radius: f32, aspect: f32) -> f32 {
         (radius / (FOV * 0.5).tan() / aspect.clamp(0.2, 1.0) * 1.15).clamp(1.5, 300.0)
     }
-    /// Olha em volta sem sair do lugar (o olho fica parado, o alvo gira).
+    /// Looks around without moving (the eye stays put, the target rotates).
     pub fn look(&mut self, dx: f32, dy: f32) {
         let eye = self.eye();
         self.yaw -= dx * 0.005;
         self.pitch = (self.pitch + dy * 0.005).clamp(-1.57, 1.57);
         self.target = eye - self.dir() * self.dist;
     }
-    /// Voa: para frente (na direção do olhar), para o lado e para cima.
+    /// Flies: forward (along the view direction), sideways and up.
     pub fn fly(&mut self, fwd: f32, right: f32, up: f32) {
         if self.ortho {
             self.dist = (self.dist * (-fwd * 0.25).exp()).clamp(0.2, 400.0);
@@ -76,7 +76,7 @@ impl Camera {
     pub fn zoom(&mut self, factor: f32) {
         let nd = self.dist * factor;
         if nd < 0.6 && factor < 1.0 && !self.ortho {
-            // Já está colada no alvo: em vez de travar, a câmera segue em frente.
+            // Already right on the target: instead of getting stuck, the camera keeps moving forward.
             self.target -= self.dir() * (1.0 - factor) * self.dist.max(2.0);
         } else {
             self.dist = nd.clamp(0.2, 400.0);
@@ -84,7 +84,7 @@ impl Camera {
     }
 }
 
-/// Câmera congelada para um quadro, com o retângulo de tela onde ela desenha.
+/// Camera frozen for one frame, with the screen rectangle it draws into.
 #[derive(Clone, Copy)]
 pub struct View {
     pub vp: Mat4,
@@ -117,7 +117,7 @@ impl View {
         ))
     }
 
-    /// Raio (origem, direção) que passa por um ponto da tela.
+    /// Ray (origin, direction) passing through a screen point.
     pub fn ray(&self, pos: Pos2) -> (Vec3, Vec3) {
         let x = (pos.x - self.rect.left()) / self.rect.width() * 2.0 - 1.0;
         let y = 1.0 - (pos.y - self.rect.top()) / self.rect.height() * 2.0;
@@ -126,7 +126,7 @@ impl View {
         (a, (b - a).normalize())
     }
 
-    /// Quantas unidades do mundo cabem em um ponto de tela na profundidade de `p`.
+    /// How many world units fit in one screen point at the depth of `p`.
     pub fn world_per_point(&self, p: Vec3) -> f32 {
         match (self.project(p), self.project(p + self.right)) {
             (Some(a), Some(b)) => 1.0 / a.distance(b).max(1e-4),

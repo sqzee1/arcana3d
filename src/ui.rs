@@ -1,11 +1,11 @@
-//! Peças de interface: cartões recolhíveis, controle segmentado e ícones das ferramentas.
+//! Interface pieces: collapsible cards, segmented control and tool icons.
 
 use crate::app::Tool;
 use crate::theme::{c, Theme};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use std::f32::consts::{PI, TAU};
 
-/// Cartão com título clicável (abre/fecha) e conteúdo com fundo próprio.
+/// Card with a clickable title (opens/closes) and content on its own background.
 pub fn card<R>(ui: &mut egui::Ui, theme: &Theme, title: &str, open: &mut bool, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     let mut out = None;
     egui::Frame::new().fill(c(theme.card)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
@@ -14,7 +14,7 @@ pub fn card<R>(ui: &mut egui::Ui, theme: &Theme, title: &str, open: &mut bool, a
         let p = ui.painter();
         let hovered = resp.hovered();
         let col = if hovered { c(theme.text) } else { theme.weak_text() };
-        // Triângulo: aponta para a direita fechado, para baixo aberto.
+        // Triangle: points right when closed, down when open.
         let ctr = Pos2::new(rect.left() + 6.0, rect.center().y);
         let pts = if *open {
             vec![ctr + egui::vec2(-4.0, -2.5), ctr + egui::vec2(4.0, -2.5), ctr + egui::vec2(0.0, 3.0)]
@@ -35,7 +35,7 @@ pub fn card<R>(ui: &mut egui::Ui, theme: &Theme, title: &str, open: &mut bool, a
     out
 }
 
-/// Controle segmentado (botões colados, um selecionado).
+/// Segmented control (buttons joined together, one selected).
 pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, theme: &Theme, value: &mut T, items: &[(T, &str, &str)], width: f32) -> bool {
     let mut changed = false;
     let n = items.len() as f32;
@@ -65,7 +65,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, theme: &Theme, value: &
     changed
 }
 
-/// Botão quadrado com ícone desenhado. Devolve a resposta (clique, hover).
+/// Square button with a drawn icon. Returns the response (click, hover).
 pub fn icon_button(ui: &mut egui::Ui, theme: &Theme, size: f32, selected: bool, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
     let fill = if selected {
@@ -88,7 +88,7 @@ fn arrow_head(p: &egui::Painter, tip: Pos2, dir: Vec2, size: f32, col: Color32) 
     p.add(Shape::convex_polygon(vec![tip, tip - d * size + n * size * 0.6, tip - d * size - n * size * 0.6], col, Stroke::NONE));
 }
 
-/// Desenha o ícone de uma ferramenta dentro de `r`.
+/// Draws a tool's icon inside `r`.
 pub fn tool_icon(p: &egui::Painter, r: Rect, tool: Tool, col: Color32) {
     let s = r.width();
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * s, r.top() + y * s);
@@ -156,7 +156,7 @@ pub fn tool_icon(p: &egui::Painter, r: Rect, tool: Tool, col: Color32) {
             }
         }
         Tool::TileUv => {
-            // Um cubo em perspectiva com a face da frente quadriculada.
+            // A cube in perspective with a checkered front face.
             let f = [at(0.1, 0.35), at(0.65, 0.35), at(0.65, 0.9), at(0.1, 0.9)];
             p.add(Shape::closed_line(vec![f[0], at(0.35, 0.1), at(0.9, 0.1), f[1]], line));
             p.add(Shape::closed_line(vec![f[1], at(0.9, 0.1), at(0.9, 0.65), f[2]], line));
@@ -167,7 +167,7 @@ pub fn tool_icon(p: &egui::Painter, r: Rect, tool: Tool, col: Color32) {
     }
 }
 
-/// Bolinha de status (verde = ligado).
+/// Status dot (green = on).
 pub fn status_dot(ui: &mut egui::Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
     let col = if on { Color32::from_rgb(92, 200, 120) } else { Color32::from_gray(110) };

@@ -1,4 +1,4 @@
-//! Operações de edição acionadas por menus, botões e atalhos.
+//! Editing operations triggered by menus, buttons and shortcuts.
 
 use crate::app::{App, Tool};
 use crate::csg::{self, BoolOp};
@@ -26,9 +26,9 @@ impl App {
             self.last_paint = None;
             self.last_px = None;
             self.tex_dirty = true;
-            self.say("Desfeito");
+            self.say(tr!("Undone", "Desfeito"));
         } else {
-            self.say("Nada para desfazer");
+            self.say(tr!("Nothing to undo", "Nada para desfazer"));
         }
     }
 
@@ -36,9 +36,9 @@ impl App {
         if self.history.redo(&mut self.doc) {
             self.sel.clear();
             self.tex_dirty = true;
-            self.say("Refeito");
+            self.say(tr!("Redone", "Refeito"));
         } else {
-            self.say("Nada para refazer");
+            self.say(tr!("Nothing to redo", "Nada para refazer"));
         }
     }
 
@@ -46,7 +46,7 @@ impl App {
         if self.sel_mode == mode {
             return;
         }
-        // Leva a seleção junto quando faz sentido (objeto -> faces, faces -> vértices...).
+        // Carries the selection along when it makes sense (object -> faces, faces -> vertices...).
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         let objs: BTreeSet<usize> = verts.keys().copied().collect();
@@ -105,7 +105,7 @@ impl App {
         self.primary = Some(oi);
     }
 
-    /// Cor da textura no meio da UV de uma face (para faces novas herdarem o tom).
+    /// Texture color at the middle of a face's UV (so new faces inherit the tone).
     fn face_color(&self, oi: usize, fi: usize) -> Rgba {
         let f = &self.doc.objects[oi].mesh.faces[fi];
         if !f.has_uv() {
@@ -135,7 +135,7 @@ impl App {
         if !self.tool.is_transform() || self.tool == Tool::Select {
             self.tool = Tool::Move;
         }
-        self.say(format!("{} adicionado", p.label()));
+        self.say(trf!("{} added", "{} adicionado", p.label()));
     }
 
     fn drop_empty_objects(&mut self) {
@@ -175,7 +175,7 @@ impl App {
         }
         self.drop_empty_objects();
         self.sel.clear();
-        self.say("Apagado");
+        self.say(tr!("Deleted", "Apagado"));
     }
 
     pub fn duplicate_selected(&mut self) {
@@ -208,7 +208,7 @@ impl App {
             }
         }
         self.tool = Tool::Move;
-        self.say("Duplicado — arraste o gizmo para afastar a cópia");
+        self.say(tr!("Duplicated — drag the gizmo to move the copy away", "Duplicado — arraste o gizmo para afastar a cópia"));
     }
 
     fn extrude_edges(&mut self) {
@@ -219,7 +219,7 @@ impl App {
         self.push_undo();
         self.sel.clear();
         for (o, es) in per {
-            // A face nova herda o tom da face vizinha.
+            // The new face inherits the tone of the neighbouring face.
             let neighbor = es.first().and_then(|(a, b)| self.doc.objects[o].mesh.faces.iter().position(|f| f.v.contains(a) && f.v.contains(b)));
             let color = neighbor.map_or(self.color, |f| self.face_color(o, f));
             let (faces, tips) = self.doc.objects[o].mesh.extrude_edges(&es, self.extrude_dist);
@@ -229,16 +229,16 @@ impl App {
         }
         self.tool = Tool::Move;
         self.tex_dirty = true;
-        self.say("Arestas extrudadas — arraste o gizmo para posicionar a nova borda");
+        self.say(tr!("Edges extruded — drag the gizmo to place the new border", "Arestas extrudadas — arraste o gizmo para posicionar a nova borda"));
     }
 
-    /// Extruda e já deixa a ferramenta Escalar pronta para ajustar a ponta.
+    /// Extrudes and leaves the Scale tool ready to adjust the tip.
     pub fn extrude_and_scale(&mut self) {
         let before = self.sel.faces.len() + self.sel.edges.len();
         self.extrude();
         if before > 0 && self.tool == Tool::Move {
             self.tool = Tool::Scale;
-            self.say("Extrudido — arraste o gizmo de escala para afinar ou alargar a ponta");
+            self.say(tr!("Extruded — drag the scale gizmo to narrow or widen the tip", "Extrudido — arraste o gizmo de escala para afinar ou alargar a ponta"));
         }
     }
 
@@ -248,7 +248,7 @@ impl App {
         }
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() || self.sel_mode == SelMode::Object {
-            self.say("Extrudir: selecione faces (tecla 2) ou arestas de borda (tecla 3)");
+            self.say(tr!("Extrude: select faces (key 2) or boundary edges (key 3)", "Extrudir: selecione faces (tecla 2) ou arestas de borda (tecla 3)"));
             return;
         }
         self.push_undo();
@@ -258,7 +258,7 @@ impl App {
             let mesh = &mut self.doc.objects[o].mesh;
             let n = fs.iter().map(|f| mesh.face_normal(*f)).sum::<Vec3>().normalize_or_zero();
             let (tops, sides) = mesh.extrude(&fs, n * self.extrude_dist);
-            // Escala da ponta: afina (< 1) ou alarga (> 1) a face nova em volta do centro dela.
+            // Tip scale: narrows (< 1) or widens (> 1) the new face around its center.
             let s = self.extrude_scale;
             if (s - 1.0).abs() > 1e-4 {
                 let mut top_verts = BTreeSet::new();
@@ -266,7 +266,7 @@ impl App {
                     top_verts.extend(mesh.faces[f].v.iter().copied());
                 }
                 let c = top_verts.iter().map(|v| mesh.verts[*v as usize]).sum::<Vec3>() / top_verts.len().max(1) as f32;
-                // Escala só no plano da face: a altura da extrusão não muda.
+                // Scale only in the face's plane: the extrusion height doesn't change.
                 let scale = |p: Vec3| {
                     let d = p - c;
                     let along = n * d.dot(n);
@@ -291,13 +291,13 @@ impl App {
         self.sel_mode = SelMode::Face;
         self.tool = Tool::Move;
         self.tex_dirty = true;
-        self.say("Extrudido — arraste o gizmo para ajustar a altura");
+        self.say(tr!("Extruded — drag the gizmo to adjust the height", "Extrudido — arraste o gizmo para ajustar a altura"));
     }
 
     pub fn inset(&mut self) {
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() || self.sel_mode == SelMode::Object {
-            self.say("Inset: selecione faces no modo Face (tecla 2)");
+            self.say(tr!("Inset: select faces in Face mode (key 2)", "Inset: selecione faces no modo Face (tecla 2)"));
             return;
         }
         self.push_undo();
@@ -307,13 +307,13 @@ impl App {
             self.sel.faces.extend(fs.into_iter().map(|f| (o, f)));
         }
         self.sel_mode = SelMode::Face;
-        self.say("Inset aplicado");
+        self.say(tr!("Inset applied", "Inset aplicado"));
     }
 
     pub fn subdivide(&mut self) {
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Subdividir: selecione faces ou objetos");
+            self.say(tr!("Subdivide: select faces or objects", "Subdividir: selecione faces ou objetos"));
             return;
         }
         self.push_undo();
@@ -330,13 +330,13 @@ impl App {
         if !object_mode {
             self.sel_mode = SelMode::Face;
         }
-        self.say("Subdividido");
+        self.say(tr!("Subdivided", "Subdividido"));
     }
 
     pub fn triangulate(&mut self) {
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Triangular: selecione faces ou objetos");
+            self.say(tr!("Triangulate: select faces or objects", "Triangular: selecione faces ou objetos"));
             return;
         }
         self.push_undo();
@@ -350,26 +350,26 @@ impl App {
                 self.sel.faces.extend(new.into_iter().map(|f| (o, f)));
             }
         }
-        self.say("Triangulado");
+        self.say(tr!("Triangulated", "Triangulado"));
     }
 
     pub fn flip_normals(&mut self) {
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Inverter: selecione faces ou objetos");
+            self.say(tr!("Flip: select faces or objects", "Inverter: selecione faces ou objetos"));
             return;
         }
         self.push_undo();
         for (o, fs) in faces {
             self.doc.objects[o].mesh.flip(&fs);
         }
-        self.say("Normais invertidas");
+        self.say(tr!("Normals flipped", "Normais invertidas"));
     }
 
     pub fn merge_center(&mut self) {
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         if self.sel_mode == SelMode::Object || verts.values().all(|v| v.len() < 2) {
-            self.say("Mesclar: selecione 2 ou mais vértices (tecla 4)");
+            self.say(tr!("Merge: select 2 or more vertices (key 4)", "Mesclar: selecione 2 ou mais vértices (tecla 4)"));
             return;
         }
         self.push_undo();
@@ -384,10 +384,10 @@ impl App {
         }
         self.drop_empty_objects();
         self.sel.clear();
-        self.say("Vértices mesclados no centro");
+        self.say(tr!("Vertices merged at the center", "Vértices mesclados no centro"));
     }
 
-    /// Solda vértices próximos nos objetos da seleção (ou em todos).
+    /// Welds nearby vertices in the selected objects (or in all of them).
     pub fn weld(&mut self) {
         let mut objs: Vec<usize> = self.sel.verts_by_obj(&self.doc, self.sel_mode).keys().copied().collect();
         if objs.is_empty() {
@@ -408,18 +408,18 @@ impl App {
         self.tex_dirty = true;
         if merged + removed == 0 {
             self.history.discard_last();
-            self.say("Soldar: nada a menos da distância configurada");
+            self.say(tr!("Weld: nothing closer than the configured distance", "Soldar: nada a menos da distância configurada"));
         } else {
-            self.say(format!("Soldados {merged} vértices, {removed} faces eliminadas"));
+            self.say(trf!("Welded {merged} vertices, {removed} faces removed", "Soldados {merged} vértices, {removed} faces eliminadas"));
         }
     }
 
-    /// Junta os objetos selecionados em um só. Com "Otimizar ao unir": sólidos que
-    /// se tocam são fundidos de verdade (o interior some), as emendas são soldadas
-    /// e as faces no mesmo plano viram uma só, levando a pintura junto.
+    /// Joins the selected objects into one. With "Optimize on join": solids that
+    /// touch are truly fused (the inside disappears), seams are welded
+    /// and faces on the same plane become one, carrying the painting along.
     pub fn join_objects(&mut self) {
         if self.sel_mode != SelMode::Object || self.sel.objects.len() < 2 {
-            self.say("Unir: selecione 2 ou mais objetos (Shift+clique no modo Objeto)");
+            self.say(tr!("Join: select 2 or more objects (Shift+click in Object mode)", "Unir: selecione 2 ou mais objetos (Shift+clique no modo Objeto)"));
             return;
         }
         self.push_undo();
@@ -440,7 +440,7 @@ impl App {
             if self.join_clean && touching && acc.is_solid() && other.is_solid() {
                 let r = csg::boolean(&acc, other, BoolOp::Union);
                 let (va, vb, vr) = (acc.volume(), other.volume(), r.volume());
-                // Só aceita a fusão se o resultado for um sólido coerente.
+                // Only accept the fusion if the result is a coherent solid.
                 if r.is_solid() && vr >= va.max(vb) - 1e-3 && vr <= va + vb + 1e-3 {
                     acc = r;
                     fused += 1;
@@ -469,13 +469,13 @@ impl App {
         self.select_object(idx);
         self.tex_dirty = true;
         if self.join_clean {
-            self.say(format!("Unidos em \"{name}\": de {before} para {after} faces ({fused} sólidos fundidos, {merged} vértices soldados)"));
+            self.say(trf!("Joined into \"{name}\": from {before} to {after} faces ({fused} solids fused, {merged} vertices welded)", "Unidos em \"{name}\": de {before} para {after} faces ({fused} sólidos fundidos, {merged} vértices soldados)"));
         } else {
-            self.say(format!("Unidos em \"{name}\" sem otimizar: {after} faces"));
+            self.say(trf!("Joined into \"{name}\" without optimizing: {after} faces", "Unidos em \"{name}\" sem otimizar: {after} faces"));
         }
     }
 
-    /// Reduz as faces dos objetos selecionados (ou de todos) sem mudar forma nem pintura.
+    /// Reduces the faces of the selected objects (or all) without changing shape or painting.
     pub fn optimize_selected(&mut self) {
         let mut objs: Vec<usize> = self.sel.verts_by_obj(&self.doc, self.sel_mode).keys().copied().collect();
         if objs.is_empty() {
@@ -499,17 +499,17 @@ impl App {
         self.tex_dirty = true;
         if before == after && welded == 0 {
             self.history.discard_last();
-            self.say("Otimizar: a malha já está no mínimo de faces");
+            self.say(tr!("Optimize: the mesh already has the minimum number of faces", "Otimizar: a malha já está no mínimo de faces"));
         } else {
-            self.say(format!("Malha otimizada: de {before} para {after} faces, {welded} vértices soldados"));
+            self.say(trf!("Mesh optimized: from {before} to {after} faces, {welded} vertices welded", "Malha otimizada: de {before} para {after} faces, {welded} vértices soldados"));
         }
     }
 
-    /// Cria a outra metade dos objetos selecionados, espelhada pelo plano que passa
-    /// pela origem, e solda as duas metades. As duas usam a mesma pintura.
+    /// Creates the other half of the selected objects, mirrored across the plane through
+    /// the origin, and welds both halves. Both use the same painting.
     pub fn mirror_copy(&mut self, axis: usize) {
         if self.sel_mode != SelMode::Object || self.sel.objects.is_empty() {
-            self.say("Espelhar cópia: selecione objetos (tecla 1)");
+            self.say(tr!("Mirror copy: select objects (key 1)", "Espelhar cópia: selecione objetos (tecla 1)"));
             return;
         }
         let name = ["X", "Y", "Z"][axis];
@@ -517,7 +517,8 @@ impl App {
         for &o in &list {
             if let Some((lo, hi)) = self.doc.objects[o].mesh.bounds() {
                 if lo[axis] < -1e-4 && hi[axis] > 1e-4 {
-                    self.say(format!(
+                    self.say(trf!(
+                        "Mirror copy: \"{}\" crosses the plane {name} = 0. Keep the whole object on one side (touching {name} = 0 so the halves weld together).",
                         "Espelhar cópia: \"{}\" atravessa o plano {name} = 0. Deixe o objeto inteiro de um lado só (encostado em {name} = 0 para as metades se soldarem).",
                         self.doc.objects[o].name
                     ));
@@ -542,13 +543,13 @@ impl App {
         }
         self.drop_empty_objects();
         self.sel.sanitize(&self.doc);
-        self.say(format!("Cópia espelhada em {name} criada e soldada ({removed} faces internas removidas). As duas metades compartilham a pintura."));
+        self.say(trf!("Mirrored copy on {name} created and welded ({removed} inner faces removed). Both halves share the painting.", "Cópia espelhada em {name} criada e soldada ({removed} faces internas removidas). As duas metades compartilham a pintura."));
     }
 
     pub fn separate(&mut self) {
         let faces = self.sel.faces_by_obj(&self.doc, self.sel_mode);
         if faces.is_empty() || self.sel_mode == SelMode::Object {
-            self.say("Separar: selecione faces no modo Face");
+            self.say(tr!("Separate: select faces in Face mode", "Separar: selecione faces no modo Face"));
             return;
         }
         self.push_undo();
@@ -558,7 +559,7 @@ impl App {
             let mut part = Mesh { verts: mesh.verts.clone(), faces: fs.iter().map(|f| mesh.faces[*f].clone()).collect() };
             part.compact();
             mesh.delete_faces(&fs.into_iter().collect());
-            let name = self.doc.unique_name(&format!("{} parte", self.doc.objects[o].name));
+            let name = self.doc.unique_name(&trf!("{} part", "{} parte", self.doc.objects[o].name));
             new_objs.push(Object { name, mesh: part, visible: true });
         }
         let names: Vec<String> = new_objs.iter().map(|o| o.name.clone()).collect();
@@ -571,13 +572,13 @@ impl App {
                 self.sel.objects.insert(i);
             }
         }
-        self.say("Faces separadas em um novo objeto");
+        self.say(tr!("Faces separated into a new object", "Faces separadas em um novo objeto"));
     }
 
     pub fn make_face(&mut self) {
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         if self.sel_mode == SelMode::Object || self.sel_mode == SelMode::Face || verts.values().all(|v| v.len() < 3) {
-            self.say("Criar face: selecione 3+ vértices ou 2 arestas do mesmo objeto");
+            self.say(tr!("Make face: select 3+ vertices or 2 edges of the same object", "Criar face: selecione 3+ vértices ou 2 arestas do mesmo objeto"));
             return;
         }
         self.push_undo();
@@ -593,7 +594,7 @@ impl App {
         }
         if made.is_empty() {
             self.history.discard_last();
-            self.say("Não deu para criar a face (vértices alinhados?)");
+            self.say(tr!("Couldn't create the face (vertices in a line?)", "Não deu para criar a face (vértices alinhados?)"));
             return;
         }
         let color = self.color;
@@ -602,12 +603,12 @@ impl App {
         self.sel.faces.extend(made);
         self.sel_mode = SelMode::Face;
         self.tex_dirty = true;
-        self.say("Face criada");
+        self.say(tr!("Face created", "Face criada"));
     }
 
     pub fn split_edges(&mut self) {
         if self.sel_mode != SelMode::Edge || self.sel.edges.is_empty() {
-            self.say("Dividir aresta: selecione arestas (tecla 3)");
+            self.say(tr!("Split edge: select edges (key 3)", "Dividir aresta: selecione arestas (tecla 3)"));
             return;
         }
         self.push_undo();
@@ -621,27 +622,27 @@ impl App {
             self.sel.verts.extend(new.into_iter().map(|v| (o, v)));
         }
         self.sel_mode = SelMode::Vertex;
-        self.say("Arestas divididas — os vértices novos ficaram selecionados");
+        self.say(tr!("Edges split — the new vertices are selected", "Arestas divididas — os vértices novos ficaram selecionados"));
     }
 
     pub fn connect_verts(&mut self) {
         let list: Vec<(usize, u32)> = self.sel.verts.iter().copied().collect();
         if self.sel_mode != SelMode::Vertex || list.len() != 2 || list[0].0 != list[1].0 {
-            self.say("Conectar: selecione exatamente 2 vértices da mesma face");
+            self.say(tr!("Connect: select exactly 2 vertices of the same face", "Conectar: selecione exatamente 2 vértices da mesma face"));
             return;
         }
         self.push_undo();
         if self.doc.objects[list[0].0].mesh.connect_verts(list[0].1, list[1].1) {
-            self.say("Face cortada entre os dois vértices");
+            self.say(tr!("Face cut between the two vertices", "Face cortada entre os dois vértices"));
         } else {
             self.history.discard_last();
-            self.say("Conectar: os vértices precisam estar na mesma face e não ser vizinhos");
+            self.say(tr!("Connect: the vertices must be on the same face and not adjacent", "Conectar: os vértices precisam estar na mesma face e não ser vizinhos"));
         }
     }
 
     pub fn boolean(&mut self, op: BoolOp) {
         if self.sel_mode != SelMode::Object || self.sel.objects.len() != 2 {
-            self.say("Booleana: selecione exatamente 2 objetos (o primeiro clicado é o principal)");
+            self.say(tr!("Boolean: select exactly 2 objects (the first one clicked is the main one)", "Booleana: selecione exatamente 2 objetos (o primeiro clicado é o principal)"));
             return;
         }
         let list: Vec<usize> = self.sel.objects.iter().copied().collect();
@@ -651,7 +652,7 @@ impl App {
         let result = csg::boolean(&self.doc.objects[a].mesh, &self.doc.objects[b].mesh, op);
         if result.faces.is_empty() {
             self.history.discard_last();
-            self.say("Booleana: o resultado ficou vazio, nada foi alterado");
+            self.say(tr!("Boolean: the result was empty, nothing was changed", "Booleana: o resultado ficou vazio, nada foi alterado"));
             return;
         }
         let name = self.doc.objects[a].name.clone();
@@ -661,15 +662,15 @@ impl App {
         let idx = self.doc.objects.iter().position(|o| o.name == name).unwrap_or(0);
         self.select_object(idx);
         let what = match op {
-            BoolOp::Union => "União",
-            BoolOp::Subtract => "Subtração",
-            BoolOp::Intersect => "Interseção",
+            BoolOp::Union => tr!("Union", "União"),
+            BoolOp::Subtract => tr!("Subtraction", "Subtração"),
+            BoolOp::Intersect => tr!("Intersection", "Interseção"),
         };
-        self.say(format!("{what} concluída: \"{name}\" agora tem {faces} faces"));
+        self.say(trf!("{what} done: \"{name}\" now has {faces} faces", "{what} concluída: \"{name}\" agora tem {faces} faces"));
     }
 
-    /// Aplica uma transformação aos vértices selecionados, mantendo o tamanho do
-    /// pixel nas faces que esticarem. Devolve false se não havia seleção.
+    /// Applies a transform to the selected vertices, keeping the pixel size
+    /// on faces that stretch. Returns false if there was no selection.
     fn transform_selection(&mut self, f: impl Fn(Vec3) -> Vec3) -> bool {
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         if verts.is_empty() {
@@ -708,34 +709,34 @@ impl App {
     pub fn snap_to_grid(&mut self) {
         let g = self.grid_step;
         if self.transform_selection(|p| (p / g).round() * g) {
-            self.say(format!("Vértices encaixados na grade de {g}"));
+            self.say(trf!("Vertices snapped to the {g} grid", "Vértices encaixados na grade de {g}"));
         } else {
-            self.say("Encaixar na grade: selecione algo primeiro");
+            self.say(tr!("Snap to grid: select something first", "Encaixar na grade: selecione algo primeiro"));
         }
     }
 
-    /// Empurra a seleção um passo de grade na direção dada.
+    /// Nudges the selection one grid step in the given direction.
     pub fn nudge(&mut self, dir: Vec3) {
         let d = dir * self.grid_step;
         if self.transform_selection(|p| p + d) {
-            self.say(format!("Movido {:+.3}  {:+.3}  {:+.3}", d.x, d.y, d.z));
+            self.say(trf!("Moved {:+.3}  {:+.3}  {:+.3}", "Movido {:+.3}  {:+.3}  {:+.3}", d.x, d.y, d.z));
         }
     }
 
-    /// Gira a seleção 90° em torno do próprio centro (eixo 1 = em pé, 0 = tombar).
+    /// Rotates the selection 90° around its own center (axis 1 = upright, 0 = tip over).
     pub fn rotate90(&mut self, axis: usize) {
         let Some(c) = self.selection_center() else {
-            self.say("Girar 90°: selecione algo primeiro");
+            self.say(tr!("Rotate 90°: select something first", "Girar 90°: selecione algo primeiro"));
             return;
         };
         let q = glam::Quat::from_axis_angle([Vec3::X, Vec3::Y, Vec3::Z][axis], std::f32::consts::FRAC_PI_2);
-        // Arredonda para não acumular erro de ponto flutuante a cada giro.
+        // Round so floating-point error doesn't accumulate with each turn.
         let fix = |v: Vec3| (v * 4096.0).round() / 4096.0;
         self.transform_selection(|p| fix(c + q * (p - c)));
-        self.say(if axis == 1 { "Girado 90°" } else { "Tombado 90°" });
+        self.say(if axis == 1 { tr!("Rotated 90°", "Girado 90°") } else { tr!("Tipped over 90°", "Tombado 90°") });
     }
 
-    /// Escala a seleção em torno do próprio centro.
+    /// Scales the selection around its own center.
     pub fn scale_selection(&mut self, s: Vec3) {
         let Some(c) = self.selection_center() else { return };
         self.transform_selection(|p| c + (p - c) * s);
@@ -744,7 +745,7 @@ impl App {
     pub fn mirror(&mut self, axis: usize) {
         let verts = self.sel.verts_by_obj(&self.doc, self.sel_mode);
         let Some(c) = self.selection_center() else {
-            self.say("Espelhar: selecione algo primeiro");
+            self.say(tr!("Mirror: select something first", "Espelhar: selecione algo primeiro"));
             return;
         };
         self.push_undo();
@@ -757,7 +758,7 @@ impl App {
             let flip: Vec<usize> = mesh.faces.iter().enumerate().filter(|(_, f)| f.v.iter().all(|i| vs.contains(i))).map(|(i, _)| i).collect();
             mesh.flip(&flip);
         }
-        self.say(format!("Espelhado no eixo {}", ["X", "Y", "Z"][axis]));
+        self.say(trf!("Mirrored on the {} axis", "Espelhado no eixo {}", ["X", "Y", "Z"][axis]));
     }
 
     pub fn clear_unused_pixels(&mut self) {
@@ -765,18 +766,18 @@ impl App {
         let n = self.doc.clear_unused_pixels();
         if n == 0 {
             self.history.discard_last();
-            self.say("Não há pixels fora das faces");
+            self.say(tr!("There are no pixels outside the faces", "Não há pixels fora das faces"));
         } else {
             self.tex_dirty = true;
-            self.say(format!("{n} pixels fora das faces foram apagados"));
+            self.say(trf!("{n} pixels outside the faces were erased", "{n} pixels fora das faces foram apagados"));
         }
     }
 
-    /// Refaz a UV das faces selecionadas com densidade de pixel uniforme.
+    /// Redoes the UVs of the selected faces with uniform pixel density.
     pub fn auto_uv_selected(&mut self) {
         let faces = self.sel.face_list(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Refazer UV: selecione faces ou objetos");
+            self.say(tr!("Redo UV: select faces or objects", "Refazer UV: selecione faces ou objetos"));
             return;
         }
         self.push_undo();
@@ -785,26 +786,26 @@ impl App {
             self.doc.auto_uv(&[f], color);
         }
         self.tex_dirty = true;
-        self.say("UV refeita: cada face ganhou um retângulo próprio na textura");
+        self.say(tr!("UV redone: each face got its own rectangle in the texture", "UV refeita: cada face ganhou um retângulo próprio na textura"));
     }
 
     pub fn rotate_uv(&mut self) {
         let faces = self.sel.face_list(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Girar UV: selecione faces");
+            self.say(tr!("Rotate UV: select faces", "Girar UV: selecione faces"));
             return;
         }
         self.push_undo();
         for (o, f) in faces {
             self.doc.objects[o].mesh.faces[f].uv.rotate_left(1);
         }
-        self.say("UV girada");
+        self.say(tr!("UV rotated", "UV girada"));
     }
 
     pub fn flip_uv(&mut self, vertical: bool) {
         let faces = self.sel.face_list(&self.doc, self.sel_mode);
         if faces.is_empty() {
-            self.say("Espelhar UV: selecione faces");
+            self.say(tr!("Mirror UV: select faces", "Espelhar UV: selecione faces"));
             return;
         }
         self.push_undo();
@@ -819,10 +820,10 @@ impl App {
                 }
             }
         }
-        self.say("UV espelhada");
+        self.say(tr!("UV mirrored", "UV espelhada"));
     }
 
-    /// Enquadra a câmera na seleção (ou em tudo).
+    /// Frames the camera on the selection (or on everything).
     pub fn frame_view(&mut self) {
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);

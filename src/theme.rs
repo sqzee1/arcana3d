@@ -1,24 +1,27 @@
-//! Temas da interface (escuros, no espírito do Blender) e preferências salvas.
+//! Interface themes (dark, in the spirit of Blender) and saved preferences.
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy)]
 pub struct Theme {
+    /// English display name.
     pub name: &'static str,
-    /// Fundo dos painéis laterais.
+    /// Brazilian Portuguese display name.
+    pub name_pt: &'static str,
+    /// Background of the side panels.
     pub panel: [u8; 3],
-    /// Barra de menus, barra de status e faixa de ferramentas.
+    /// Menu bar, status bar and tool strip.
     pub header: [u8; 3],
-    /// Cartões dentro dos painéis.
+    /// Cards inside the panels.
     pub card: [u8; 3],
-    /// Campos de texto, listas e fundo do editor de textura.
+    /// Text fields, lists and the texture editor background.
     pub field: [u8; 3],
     pub widget: [u8; 3],
     pub widget_hover: [u8; 3],
     pub accent: [u8; 3],
     pub text: [u8; 3],
-    /// Fundo do viewport 3D (em cima e embaixo, para um degradê leve).
+    /// 3D viewport background (top and bottom, for a subtle gradient).
     pub viewport_top: [u8; 3],
     #[allow(dead_code)]
     pub viewport_bottom: [u8; 3],
@@ -27,7 +30,8 @@ pub struct Theme {
 
 pub const THEMES: [Theme; 5] = [
     Theme {
-        name: "Blender Escuro",
+        name: "Blender Dark",
+        name_pt: "Blender Escuro",
         panel: [48, 48, 48],
         header: [35, 35, 35],
         card: [56, 56, 56],
@@ -41,7 +45,8 @@ pub const THEMES: [Theme; 5] = [
         grid: [104, 104, 104],
     },
     Theme {
-        name: "Blender Grafite",
+        name: "Blender Graphite",
+        name_pt: "Blender Grafite",
         panel: [36, 36, 38],
         header: [26, 26, 28],
         card: [44, 44, 47],
@@ -55,7 +60,8 @@ pub const THEMES: [Theme; 5] = [
         grid: [88, 88, 92],
     },
     Theme {
-        name: "Meia-noite",
+        name: "Midnight",
+        name_pt: "Meia-noite",
         panel: [26, 29, 38],
         header: [19, 21, 28],
         card: [33, 37, 48],
@@ -70,6 +76,7 @@ pub const THEMES: [Theme; 5] = [
     },
     Theme {
         name: "Arcana",
+        name_pt: "Arcana",
         panel: [30, 31, 40],
         header: [22, 23, 30],
         card: [38, 39, 51],
@@ -83,7 +90,8 @@ pub const THEMES: [Theme; 5] = [
         grid: [92, 94, 120],
     },
     Theme {
-        name: "Floresta",
+        name: "Forest",
+        name_pt: "Floresta",
         panel: [30, 35, 33],
         header: [22, 26, 24],
         card: [37, 43, 41],
@@ -112,16 +120,21 @@ impl Theme {
         &THEMES[i.min(THEMES.len() - 1)]
     }
 
+    /// Name shown in the interface, in the current language.
+    pub fn display_name(&self) -> &'static str {
+        tr!(self.name, self.name_pt)
+    }
+
     pub fn weak_text(&self) -> Color32 {
         mix(self.text, self.panel, 0.42)
     }
 
-    /// Cor de destaque mais clara, para texto em cima do fundo do painel.
+    /// Lighter accent color, for text on top of the panel background.
     pub fn accent_text(&self) -> Color32 {
         mix(self.accent, [255, 255, 255], 0.35)
     }
 
-    /// Aplica o tema e o estilo moderno (cantos arredondados, mais respiro).
+    /// Applies the theme and the modern style (rounded corners, more breathing room).
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = egui::Visuals::dark();
         let text = c(self.text);
@@ -184,7 +197,7 @@ impl Theme {
     }
 }
 
-/// Preferências que sobrevivem entre aberturas do programa.
+/// Preferences that persist between program launches.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -194,11 +207,18 @@ pub struct Settings {
     pub rmb_orbit: bool,
     pub lock_texel: bool,
     pub mcp_enabled: bool,
+    /// Interface language code ("en" or "pt-BR").
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    "en".to_string()
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: 0, ui_scale: 1.0, fly_speed: 6.0, rmb_orbit: false, lock_texel: true, mcp_enabled: true }
+        Settings { theme: 0, ui_scale: 1.0, fly_speed: 6.0, rmb_orbit: false, lock_texel: true, mcp_enabled: true, language: default_language() }
     }
 }
 
