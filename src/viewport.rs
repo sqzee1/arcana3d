@@ -81,6 +81,7 @@ impl App {
         }
 
         self.view_aspect = rect.width() / rect.height().max(1.0);
+        self.viewport_rect = rect;
         let view = View::new(&self.cam, rect);
         let over = resp.hovered() || resp.is_pointer_button_down_on();
         self.hover = None;
@@ -161,27 +162,46 @@ impl App {
     }
 
     fn view_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let area = Rect::from_min_size(rect.right_top() + egui::vec2(-292.0, 8.0), egui::vec2(284.0, 24.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let ortho = if self.cam.ortho { "Ortográfica" } else { "Perspectiva" };
-        if child.button(ortho).on_hover_text("Alterna entre perspectiva e ortográfica").clicked() {
-            self.cam.ortho = !self.cam.ortho;
-        }
-        if child.button("Topo").clicked() {
-            self.cam.yaw = 0.0;
-            self.cam.pitch = 1.57;
-        }
-        if child.button("Lado").clicked() {
-            self.cam.yaw = PI / 2.0;
-            self.cam.pitch = 0.0;
-        }
-        if child.button("Frente").clicked() {
-            self.cam.yaw = 0.0;
-            self.cam.pitch = 0.0;
-        }
-        if child.button("Enquadrar").on_hover_text("Centraliza a câmera na seleção (Home)").clicked() {
-            self.frame_view();
-        }
+        let theme = *self.theme();
+        // Barra flutuante à esquerda: modo de seleção.
+        let left = Rect::from_min_size(rect.left_top() + egui::vec2(10.0, 10.0), egui::vec2(300.0, 32.0));
+        let mut lc = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        egui::Frame::new().fill(crate::theme::c(theme.header).gamma_multiply(0.92)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::same(4)).show(&mut lc, |ui| {
+            let mut mode = self.sel_mode;
+            let items = [
+                (SelMode::Object, "Objeto", "Selecionar objetos inteiros (tecla 1)"),
+                (SelMode::Face, "Face", "Selecionar faces (tecla 2)"),
+                (SelMode::Edge, "Aresta", "Selecionar arestas (tecla 3)"),
+                (SelMode::Vertex, "Vértice", "Selecionar vértices (tecla 4)"),
+            ];
+            if crate::ui::segmented(ui, &theme, &mut mode, &items, 280.0) {
+                self.set_mode(mode);
+            }
+        });
+        let area = Rect::from_min_size(rect.right_top() + egui::vec2(-400.0, 10.0), egui::vec2(390.0, 32.0));
+        let mut outer = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        egui::Frame::new().fill(crate::theme::c(theme.header).gamma_multiply(0.92)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::same(4)).show(&mut outer, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let ortho = if self.cam.ortho { "Ortográfica" } else { "Perspectiva" };
+            if ui.button(ortho).on_hover_text("Alterna entre perspectiva e ortográfica").clicked() {
+                self.cam.ortho = !self.cam.ortho;
+            }
+            if ui.button("Topo").clicked() {
+                self.cam.yaw = 0.0;
+                self.cam.pitch = 1.57;
+            }
+            if ui.button("Lado").clicked() {
+                self.cam.yaw = PI / 2.0;
+                self.cam.pitch = 0.0;
+            }
+            if ui.button("Frente").clicked() {
+                self.cam.yaw = 0.0;
+                self.cam.pitch = 0.0;
+            }
+            if ui.button("Enquadrar").on_hover_text("Centraliza a câmera na seleção (F)").clicked() {
+                self.frame_view();
+            }
+        });
     }
 
     // ---------------------------------------------------------------- seleção e gizmo
@@ -859,7 +879,9 @@ impl App {
 
     fn build_scene(&self, view: &View, ppp: f32) -> Scene {
         let mut scene = Scene { vp: view.vp, lighting: self.lighting, cull: self.cull, ..Default::default() };
-        let bg = lin([0.105, 0.115, 0.145, 1.0]);
+        let t = self.theme();
+        let srgb = |c: [u8; 3], a: f32| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, a];
+        let bg = lin(srgb(t.viewport_top, 1.0));
         scene.bg = [bg[0] as f64, bg[1] as f64, bg[2] as f64];
         let (tw, th) = (self.doc.tex.w as f32, self.doc.tex.h as f32);
         let edit = self.tool.is_transform();
@@ -914,7 +936,7 @@ impl App {
             let (u, v) = (AXES[(a + 1) % 3], AXES[(a + 2) % 3]);
             let o = AXES[a] * self.plane_offset;
             let n = 16;
-            let faint = lin([0.62, 0.66, 0.78, 0.16]);
+            let faint = lin(srgb(t.grid, 0.45));
             let axis_color = |k: usize| {
                 let c = AXIS_COLORS[k];
                 lin([c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 0.75])

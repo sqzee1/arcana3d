@@ -161,7 +161,7 @@ impl Default for Document {
     }
 }
 
-fn shade(c: Rgba, n: Vec3) -> Rgba {
+pub fn shade(c: Rgba, n: Vec3) -> Rgba {
     let l = n.dot(Vec3::new(0.3, 0.85, 0.45).normalize());
     let k = 0.84 + 0.16 * l;
     [(c[0] as f32 * k).min(255.0) as u8, (c[1] as f32 * k).min(255.0) as u8, (c[2] as f32 * k).min(255.0) as u8, c[3]]

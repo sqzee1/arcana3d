@@ -53,6 +53,41 @@ atalho `.desktop` em `~/.local/share`):
 - **Arquivos**: projeto `.a3d` (malha + textura), exportação para OBJ + PNG e
   glTF binário (`.glb`, com filtro nearest e recorte por alfa), importação de OBJ.
 
+## IA conectada (MCP)
+
+O Arcana 3D tem um servidor [MCP](https://modelcontextprotocol.io) embutido, então
+uma IA pode modelar e pintar direto no editor enquanto você assiste (tudo vai
+para o histórico, Ctrl+Z desfaz). O servidor só aceita conexões deste
+computador e fica em `http://127.0.0.1:7340/mcp`. Para trocar a porta, use
+`ARCANA_MCP_PORT`.
+
+- **Claude Code**: `claude mcp add arcana3d -- ~/.local/bin/arcana3d mcp`.
+  O comando `arcana3d mcp` faz a ponte por stdio e abre o editor se ele
+  estiver fechado.
+- **Clientes com Streamable HTTP**: apontar para `http://127.0.0.1:7340/mcp`.
+- **Arquivo de configuração**: `{"mcpServers": {"arcana3d": {"command": "arcana3d", "args": ["mcp"]}}}`.
+
+Ferramentas disponíveis:
+
+| Grupo | Ferramentas |
+| --- | --- |
+| Cena | `get_scene`, `new_scene` |
+| Modelagem | `add_shape`, `create_mesh`, `transform`, `extrude` (com escala da ponta), `mesh_op`, `boolean`, `join`, `mirror_copy`, `object_op` |
+| Pintura | `face_info`, `paint_faces`, `paint_pixels` (pixel art em linhas de texto com paleta) |
+| Checagem e outros | `screenshot` (imagem do viewport), `settings`, `history`, `file` |
+
+O mesmo servidor aparece em *Ajuda → Conectar uma IA (MCP)* e no indicador
+"IA conectável" no canto da barra de menus.
+
+## Temas e interface
+
+Em *Ver → Tema* (ou no seletor no canto da barra de menus) há cinco temas
+escuros: **Blender Escuro** (padrão), **Blender Grafite**, **Meia-noite**,
+**Arcana** e **Floresta**. Em *Ver → Tamanho da interface* dá para ajustar a
+escala. A interface tem faixa de ferramentas com ícones, painéis em cartões
+recolhíveis e barras flutuantes no viewport. Tema, escala, velocidade do voo e
+preferências ficam salvos em `~/.config/arcana3d/settings.json`.
+
 ## Atalhos
 
 | Grupo | Teclas |
@@ -99,3 +134,5 @@ segura/solta uma tecla, `mod:ctrl`, `s:op:join` roda uma ação do roteiro).
 | `src/viewport.rs` | viewport 3D: câmera, gizmos, pintura 3D, tiles |
 | `src/texedit.rs` | editor 2D da textura |
 | `src/app.rs`, `src/ops.rs` | janela, menus, painéis, atalhos e comandos |
+| `src/theme.rs`, `src/ui.rs` | temas, preferências salvas, cartões e ícones da interface |
+| `src/mcp.rs`, `src/tools.rs` | servidor MCP (HTTP e ponte stdio) e as ferramentas da IA |

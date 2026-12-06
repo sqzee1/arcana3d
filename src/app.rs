@@ -7,7 +7,8 @@ use crate::mesh::Hit;
 use crate::primitives::{self, Prim};
 use crate::render::Renderer;
 use crate::texture::{Image, Rgba};
-use crate::{demo, io};
+use crate::theme::{self as th, Settings, Theme};
+use crate::{demo, io, ui as kit};
 use eframe::egui::{self, Color32, Key, Pos2, Sense, Stroke};
 use glam::{Vec2, Vec3};
 use std::path::PathBuf;
@@ -200,7 +201,12 @@ pub struct App {
     /// Largura / altura do viewport 3D no último quadro.
     pub view_aspect: f32,
     pub rmb_orbit: bool,
+    pub settings: Settings,
+    saved_settings: Settings,
+    applied_look: Option<(usize, u32)>,
+    cards: std::collections::HashMap<&'static str, bool>,
     show_help: bool,
+    show_mcp: bool,
     resize_dialog: Option<(u32, u32)>,
     rename: Option<(usize, String)>,
     shot: Option<String>,
@@ -213,6 +219,10 @@ pub struct App {
     input_mods: egui::Modifiers,
     input_pos: Pos2,
     shot_frame: u64,
+    pub mcp: Option<crate::mcp::Server>,
+    pub pending_shot: Option<crate::tools::PendingShot>,
+    /// Retângulo do viewport 3D (em pontos) e pixels por ponto, para recortar capturas.
+    pub viewport_rect: egui::Rect,
 }
 
 fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str) -> bool {
@@ -225,13 +235,7 @@ fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(30, 32, 40);
-        visuals.window_fill = Color32::from_rgb(34, 36, 46);
-        visuals.extreme_bg_color = Color32::from_rgb(18, 19, 24);
-        visuals.selection.bg_fill = Color32::from_rgb(196, 108, 30);
-        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-        cc.egui_ctx.set_visuals(visuals);
+        let settings = Settings::load();
         let mut app = App {
             doc: Document::default(),
             history: History::default(),
@@ -292,7 +296,12 @@ impl App {
             fly_speed: 6.0,
             view_aspect: 1.0,
             rmb_orbit: false,
+            settings: settings.clone(),
+            saved_settings: settings.clone(),
+            applied_look: None,
+            cards: std::collections::HashMap::new(),
             show_help: false,
+            show_mcp: false,
             resize_dialog: None,
             rename: None,
             shot: std::env::var("ARCANA_SHOT").ok(),
@@ -304,12 +313,46 @@ impl App {
             input_mods: egui::Modifiers::NONE,
             input_pos: Pos2::ZERO,
             shot_frame: 0,
+            mcp: None,
+            pending_shot: None,
+            viewport_rect: egui::Rect::NOTHING,
         };
+        app.fly_speed = settings.fly_speed;
+        app.rmb_orbit = settings.rmb_orbit;
+        app.lock_texel = settings.lock_texel;
         app.new_document();
+        if settings.mcp_enabled && std::env::var_os("ARCANA_NO_MCP").is_none() {
+            app.mcp = Some(crate::mcp::Server::start(cc.egui_ctx.clone()));
+        }
         app
     }
 
     // ---------------------------------------------------------------- arquivo
+
+    pub fn theme(&self) -> &'static Theme {
+        Theme::get(self.settings.theme)
+    }
+
+    /// Aplica tema/escala quando mudam e grava as preferências alteradas.
+    fn sync_look(&mut self, ctx: &egui::Context) {
+        let scale_key = (self.settings.ui_scale * 100.0).round() as u32;
+        if self.applied_look != Some((self.settings.theme, scale_key)) {
+            self.theme().apply(ctx);
+            ctx.set_zoom_factor(self.settings.ui_scale.clamp(0.7, 2.0));
+            self.applied_look = Some((self.settings.theme, scale_key));
+        }
+        self.settings.fly_speed = self.fly_speed;
+        self.settings.rmb_orbit = self.rmb_orbit;
+        self.settings.lock_texel = self.lock_texel;
+        if self.settings != self.saved_settings && self.shot.is_none() && !ctx.input(|i| i.pointer.any_down()) {
+            self.settings.save();
+            self.saved_settings = self.settings.clone();
+        }
+    }
+
+    fn card_open(&mut self, key: &'static str) -> bool {
+        *self.cards.entry(key).or_insert(true)
+    }
 
     fn reset_view_state(&mut self) {
         self.history.clear();
@@ -657,8 +700,11 @@ impl App {
     // ---------------------------------------------------------------- menus
 
     fn menu_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+        let theme = *self.theme();
+        egui::TopBottomPanel::top("menu").frame(egui::Frame::new().fill(th::c(theme.header)).inner_margin(egui::Margin::symmetric(10, 5))).show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
+                ui.label(egui::RichText::new("Arcana 3D").strong().size(14.5).color(theme.accent_text()));
+                ui.add_space(10.0);
                 ui.menu_button("Arquivo", |ui| {
                     if menu_item(ui, "Novo", "Ctrl+N") {
                         self.request(Pending::New, ctx);
@@ -853,6 +899,19 @@ impl App {
                     ui.checkbox(&mut self.cull, "Ocultar faces de costas");
                     ui.checkbox(&mut self.cam.ortho, "Câmera ortográfica");
                     ui.separator();
+                    ui.menu_button("Tema", |ui| {
+                        for (i, t) in th::THEMES.iter().enumerate() {
+                            if ui.selectable_label(self.settings.theme == i, t.name).clicked() {
+                                self.settings.theme = i;
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Tamanho da interface");
+                        ui.add(egui::Slider::new(&mut self.settings.ui_scale, 0.8..=1.6).step_by(0.05).suffix("×"));
+                    });
+                    ui.separator();
                     ui.checkbox(&mut self.rmb_orbit, "Botão direito orbita em vez de olhar")
                         .on_hover_text("Desligado (padrão, como no Roblox Studio): botão direito olha em volta e Alt+botão direito orbita. Ligado: o contrário.");
                     ui.horizontal(|ui| {
@@ -871,18 +930,37 @@ impl App {
                     if menu_item(ui, "Atalhos e dicas", "") {
                         self.show_help = true;
                     }
+                    if menu_item(ui, "Conectar uma IA (MCP)…", "") {
+                        self.show_mcp = true;
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::ComboBox::from_id_salt("tema").width(150.0).selected_text(theme.name).show_ui(ui, |ui| {
+                        for (i, t) in th::THEMES.iter().enumerate() {
+                            ui.selectable_value(&mut self.settings.theme, i, t.name);
+                        }
+                    });
+                    ui.label(egui::RichText::new("Tema").color(theme.weak_text()));
+                    ui.add_space(10.0);
+                    let on = self.mcp_running();
+                    let r = ui.add(egui::Button::new(egui::RichText::new(if on { "IA conectável" } else { "IA desligada" }).small()).frame(false));
+                    kit::status_dot(ui, on);
+                    if r.on_hover_text("Servidor MCP para uma IA criar e pintar modelos aqui. Clique para ver como conectar.").clicked() {
+                        self.show_mcp = true;
+                    }
                 });
             });
         });
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        let theme = *self.theme();
+        egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(th::c(theme.header)).inner_margin(egui::Margin::symmetric(10, 4))).show(ctx, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (v, f, t) = self.doc.counts();
-                ui.label(egui::RichText::new(format!("{} objetos · {v} vértices · {f} faces · {t} triângulos", self.doc.objects.len())).weak());
+                ui.label(egui::RichText::new(format!("{} objetos · {v} vértices · {f} faces · {t} triângulos", self.doc.objects.len())).color(theme.weak_text()).small());
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(&self.status).color(Color32::from_rgb(236, 214, 170))).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(&self.status).color(theme.accent_text())).truncate());
                 });
             });
         });
@@ -891,46 +969,36 @@ impl App {
     // ---------------------------------------------------------------- painel esquerdo
 
     fn left_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("ferramentas").resizable(false).exact_width(212.0).show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_space(4.0);
-                ui.strong("Ferramentas");
-                egui::Grid::new("tools").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
-                    for (i, t) in Tool::ALL.into_iter().enumerate() {
-                        let b = ui.add_sized([92.0, 24.0], egui::SelectableLabel::new(self.tool == t, t.label()));
-                        if b.on_hover_text(format!("{}  [{}]", t.hint(), t.key())).clicked() {
-                            self.set_tool(t);
-                        }
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                ui.strong("Selecionar por");
-                egui::Grid::new("modes").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
-                    let modes = [(SelMode::Object, "Objeto", "1"), (SelMode::Face, "Face", "2"), (SelMode::Edge, "Aresta", "3"), (SelMode::Vertex, "Vértice", "4")];
-                    for (i, (m, name, key)) in modes.into_iter().enumerate() {
-                        let b = ui.add_sized([92.0, 24.0], egui::SelectableLabel::new(self.sel_mode == m, name));
-                        if b.on_hover_text(format!("Tecla {key}")).clicked() {
-                            self.set_mode(m);
-                        }
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
-                ui.separator();
-                self.tool_options(ui);
-                ui.separator();
-                self.mesh_buttons(ui);
+        let theme = *self.theme();
+        // Faixa de ferramentas com ícones, como a do Blender.
+        egui::SidePanel::left("faixa").resizable(false).exact_width(50.0).frame(egui::Frame::new().fill(th::c(theme.header)).inner_margin(egui::Margin::symmetric(5, 8))).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
+            for (i, t) in Tool::ALL.into_iter().enumerate() {
+                if i == 4 || i == 8 {
+                    ui.add_space(4.0);
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(40.0, 1.0), Sense::hover());
+                    ui.painter().line_segment([r.left_center() + egui::vec2(6.0, 0.0), r.right_center() - egui::vec2(6.0, 0.0)], Stroke::new(1.0_f32, th::c(theme.widget)));
+                    ui.add_space(4.0);
+                }
+                let resp = kit::icon_button(ui, &theme, 40.0, self.tool == t, |p, r, col| kit::tool_icon(p, r, t, col));
+                if resp.on_hover_text(format!("{}  [{}]\n{}", t.label(), t.key(), t.hint())).clicked() {
+                    self.set_tool(t);
+                }
+            }
+        });
+        egui::SidePanel::left("ferramentas").resizable(false).exact_width(244.0).frame(egui::Frame::new().fill(th::c(theme.panel)).inner_margin(egui::Margin::symmetric(8, 8))).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(ui.available_width());
+                let mut open = self.card_open("tool");
+                kit::card(ui, &theme, self.tool.label(), &mut open, |ui| self.tool_options(ui));
+                self.cards.insert("tool", open);
+                self.mesh_buttons(ui, &theme);
             });
         });
     }
 
     fn tool_options(&mut self, ui: &mut egui::Ui) {
         if self.tool.is_paint() {
-            ui.strong("Pintura");
             ui.horizontal(|ui| {
                 ui.label("Tamanho");
                 ui.add(egui::Slider::new(&mut self.brush, 1..=16).suffix(" px"));
@@ -951,7 +1019,6 @@ impl App {
             }
             ui.label(egui::RichText::new("Shift+clique: linha reta desde o último pixel · , e . escurecem/clareiam a cor · a borracha deixa o pixel transparente (vira recorte).").weak().small());
         } else if self.tool.is_tile() {
-            ui.strong("Tiles");
             ui.horizontal(|ui| {
                 ui.label("Grade do tile");
                 let before = self.tile_size;
@@ -981,7 +1048,6 @@ impl App {
             });
             ui.label(egui::RichText::new("Tab troca o eixo · PgUp/PgDn move o plano · Alt+clique numa face leva o plano até ela").weak().small());
         } else {
-            ui.strong("Encaixe");
             ui.checkbox(&mut self.snap, "Encaixar ao arrastar").on_hover_text("Segure Ctrl para inverter enquanto arrasta");
             ui.checkbox(&mut self.lock_texel, "Manter tamanho do pixel")
                 .on_hover_text("Ao esticar ou escalar, a face ganha mais pixels de textura em vez de esticar os que já tem. O tamanho padrão fica em menu Textura, em \"Pixels por unidade\".");
@@ -1004,10 +1070,10 @@ impl App {
         }
     }
 
-    fn mesh_buttons(&mut self, ui: &mut egui::Ui) {
-        let btn = |ui: &mut egui::Ui, label: &str, tip: &str| ui.add_sized([92.0, 22.0], egui::Button::new(label)).on_hover_text(tip).clicked();
-        ui.scope(|ui| {
-            ui.strong("Malha");
+    fn mesh_buttons(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let btn = |ui: &mut egui::Ui, label: &str, tip: &str| ui.add_sized([101.0, 24.0], egui::Button::new(label)).on_hover_text(tip).clicked();
+        let mut open = self.card_open("malha");
+        kit::card(ui, theme, "Malha", &mut open, |ui| {
             egui::Grid::new("mesh_ops").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
                 if btn(ui, "Extrudir", "Puxa as faces selecionadas para fora (Ctrl+E)") {
                     self.extrude();
@@ -1062,13 +1128,14 @@ impl App {
                 ui.label("Escala da ponta");
                 ui.add(egui::DragValue::new(&mut self.extrude_scale).speed(0.01).range(0.0..=8.0).suffix("×"))
                     .on_hover_text("1× = extrusão reta · menor que 1 afina a ponta (como um tronco de pirâmide) · maior que 1 alarga");
-                if ui.small_button("Extrudir + escalar").on_hover_text("Extruda e já abre o gizmo de escala para ajustar a ponta arrastando (Ctrl+Shift+E)").clicked() {
-                    self.extrude_and_scale();
-                }
             });
+            if ui.add_sized([ui.available_width(), 24.0], egui::Button::new("Extrudir e escalar a ponta")).on_hover_text("Extruda e já abre o gizmo de escala para ajustar a ponta arrastando (Ctrl+Shift+E)").clicked() {
+                self.extrude_and_scale();
+            }
         });
-        ui.scope(|ui| {
-            ui.strong("Junções");
+        self.cards.insert("malha", open);
+        let mut open = self.card_open("juncoes");
+        kit::card(ui, theme, "Junções", &mut open, |ui| {
             egui::Grid::new("join_ops").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
                 if btn(ui, "Unir objetos", "Junta os objetos selecionados em um só: funde os sólidos, solda as emendas e reduz as faces (Ctrl+J)") {
                     self.join_objects();
@@ -1106,8 +1173,9 @@ impl App {
                 ui.end_row();
             });
         });
-        ui.scope(|ui| {
-            ui.strong("UV");
+        self.cards.insert("juncoes", open);
+        let mut open = self.card_open("uv");
+        kit::card(ui, theme, "UV", &mut open, |ui| {
             egui::Grid::new("uv_ops").num_columns(2).spacing([4.0, 4.0]).show(ui, |ui| {
                 if btn(ui, "Refazer UV", "Dá a cada face selecionada um retângulo próprio, sem esticar os pixels") {
                     self.auto_uv_selected();
@@ -1124,24 +1192,34 @@ impl App {
                 }
                 ui.end_row();
             });
-            ui.label(egui::RichText::new("Com Selecionar/Mover ativo, arraste na textura para reposicionar a UV das faces selecionadas.").weak().small());
+            ui.add(egui::Label::new(egui::RichText::new("Com Selecionar/Mover ativo, arraste na textura para reposicionar a UV das faces selecionadas.").weak().small()).wrap());
         });
-        ui.add_space(8.0);
+        self.cards.insert("uv", open);
     }
 
     // ---------------------------------------------------------------- painel direito
 
     fn right_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("direita").default_width(340.0).width_range(280.0..=620.0).show(ctx, |ui| {
-            ui.add_space(4.0);
-            self.tex_editor_ui(ui);
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.color_ui(ui);
-                ui.separator();
-                self.objects_ui(ui);
+        let theme = *self.theme();
+        egui::SidePanel::right("direita")
+            .default_width(350.0)
+            .width_range(290.0..=640.0)
+            .frame(egui::Frame::new().fill(th::c(theme.panel)).inner_margin(egui::Margin::symmetric(8, 8)))
+            .show(ctx, |ui| {
+                egui::Frame::new().fill(th::c(theme.card)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    self.tex_editor_ui(ui);
+                });
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut open = self.card_open("cor");
+                    kit::card(ui, &theme, "Cor", &mut open, |ui| self.color_ui(ui));
+                    self.cards.insert("cor", open);
+                    let mut open = self.card_open("objetos");
+                    let title = format!("Objetos ({})", self.doc.objects.len());
+                    kit::card(ui, &theme, &title, &mut open, |ui| self.objects_ui(ui));
+                    self.cards.insert("objetos", open);
+                });
             });
-        });
     }
 
     fn color_ui(&mut self, ui: &mut egui::Ui) {
@@ -1157,7 +1235,7 @@ impl App {
                 std::mem::swap(&mut self.color, &mut self.color2);
             }
             ui.vertical(|ui| {
-                ui.strong("Cor");
+                ui.strong("Principal");
                 ui.monospace(format!("#{:02x}{:02x}{:02x}", self.color[0], self.color[1], self.color[2]));
             });
         });
@@ -1264,7 +1342,6 @@ impl App {
     }
 
     fn objects_ui(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Objetos");
         let mut clicked = None;
         for i in 0..self.doc.objects.len() {
             ui.horizontal(|ui| {
@@ -1345,6 +1422,56 @@ impl App {
             ui.label("Junção: selecione as peças e use \"Unir objetos\" — sólidos que se tocam ou se atravessam viram um só, o que ficou por dentro some e as faces no mesmo plano são fundidas, sem perder a pintura.");
         });
         self.show_help = open;
+
+        let mut open = self.show_mcp;
+        let mut toggle = None;
+        egui::Window::new("Conectar uma IA (MCP)").open(&mut open).resizable(false).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            let width = (ctx.screen_rect().width() - 80.0).clamp(260.0, 560.0);
+            ui.set_width(width);
+            let theme = *self.theme();
+            ui.add(egui::Label::new("O Arcana 3D tem um servidor MCP embutido: uma IA (Claude Code, Cindy, Cursor e outras) pode criar formas, extrudir, unir, pintar pixel por pixel e tirar capturas do viewport. Você vê tudo acontecer ao vivo e pode desfazer com Ctrl+Z.").wrap());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                kit::status_dot(ui, self.mcp_running());
+                match &self.mcp {
+                    Some(m) if m.error.is_none() => ui.label(egui::RichText::new(format!("Servidor ligado em {}", crate::mcp::url())).color(theme.accent_text())),
+                    Some(m) => ui.colored_label(egui::Color32::from_rgb(230, 120, 90), m.error.clone().unwrap_or_default()),
+                    None => ui.label("Servidor desligado"),
+                };
+            });
+            let mut enabled = self.settings.mcp_enabled;
+            if ui.checkbox(&mut enabled, "Ligar o servidor ao abrir o programa").changed() {
+                toggle = Some(enabled);
+            }
+            ui.separator();
+            let block = |ui: &mut egui::Ui, title: &str, text: &str| {
+                ui.strong(title);
+                ui.horizontal(|ui| {
+                    let mut t = text.to_string();
+                    ui.add(egui::TextEdit::multiline(&mut t).code_editor().desired_rows(text.lines().count()).desired_width(width - 80.0).interactive(true));
+                    if ui.button("Copiar").clicked() {
+                        ui.ctx().copy_text(text.to_string());
+                    }
+                });
+                ui.add_space(4.0);
+            };
+            block(ui, "Claude Code (abre o app sozinho se estiver fechado)", "claude mcp add arcana3d -- ~/.local/bin/arcana3d mcp");
+            block(ui, "Clientes com HTTP (Streamable HTTP)", &crate::mcp::url());
+            block(ui, "Clientes com arquivo de configuração (stdio)", "{\n  \"mcpServers\": {\n    \"arcana3d\": { \"command\": \"arcana3d\", \"args\": [\"mcp\"] }\n  }\n}");
+            ui.add(egui::Label::new(egui::RichText::new("Só aceita conexões deste computador. A porta pode ser trocada com a variável ARCANA_MCP_PORT.").small().color(theme.weak_text())).wrap());
+        });
+        self.show_mcp = open;
+        if let Some(on) = toggle {
+            self.settings.mcp_enabled = on;
+            if on && self.mcp.is_none() {
+                self.mcp = Some(crate::mcp::Server::start(ctx.clone()));
+            } else if on && !self.mcp_running() {
+                self.mcp = Some(crate::mcp::Server::start(ctx.clone()));
+            }
+            if !on {
+                self.status = "O servidor da IA para de vez quando o programa for reaberto.".into();
+            }
+        }
 
         if let Some(p) = self.confirm {
             let mut choice = None;
@@ -1513,6 +1640,8 @@ impl App {
                     }
                 }
                 "help" => self.show_help = true,
+                "mcphelp" => self.show_mcp = true,
+                "theme" => self.settings.theme = arg.parse().unwrap_or(0),
                 "lock" => self.lock_texel = arg != "0",
                 "escale" => self.extrude_scale = arg.parse().unwrap_or(1.0),
                 "sym" => self.symmetry = ["x", "y", "z"].iter().position(|a| *a == arg),
@@ -1535,7 +1664,14 @@ impl App {
         }
     }
 
+    pub fn mcp_running(&self) -> bool {
+        self.mcp.as_ref().map_or(false, |m| m.error.is_none())
+    }
+
     fn handle_shot(&mut self, ctx: &egui::Context) {
+        if self.handle_mcp_shot(ctx) {
+            return;
+        }
         let Some(path) = self.shot.clone() else { return };
         ctx.request_repaint();
         if self.shot_frame == 0 && self.input.is_empty() && self.frame_no >= 8 {
@@ -1639,6 +1775,8 @@ impl eframe::App for App {
             self.tex_last_size = (self.doc.tex.w, self.doc.tex.h);
             self.tex_fit = true;
         }
+        self.sync_look(ctx);
+        self.poll_mcp();
         self.shortcuts(ctx);
         self.fly_camera(ctx);
         self.menu_bar(ctx);

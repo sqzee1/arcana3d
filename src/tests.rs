@@ -409,3 +409,17 @@ fn rampa_de_tons() {
         assert_eq!(neighbors(c)[3], c);
     }
 }
+
+#[test]
+fn mcp_responde_initialize_e_lista_ferramentas() {
+    use crate::mcp::{handle, ToolOut};
+    use serde_json::{json, Value};
+    let call = |tool: &str, _a: &Value| ToolOut::ok(format!("ok {tool}"));
+    let init = handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}), &call).unwrap();
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert!(handle(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}), &call).is_none());
+    let list = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), &call).unwrap();
+    assert!(list["result"]["tools"].as_array().unwrap().len() >= 15);
+    let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_scene","arguments":{}}}), &call).unwrap();
+    assert_eq!(r["result"]["content"][0]["text"], "ok get_scene");
+}

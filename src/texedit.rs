@@ -23,7 +23,7 @@ impl App {
         let (resp, painter) = ui.allocate_painter(egui::vec2(w, h), Sense::click_and_drag());
         let rect = resp.rect;
         let painter = painter.with_clip_rect(rect);
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(22, 24, 30));
+        painter.rect_filled(rect, 6.0, crate::theme::c(self.theme().field));
 
         if self.tex_fit {
             self.tex_zoom = ((rect.width() / tw).min(rect.height() / th) * 0.94).clamp(0.25, 64.0);
