@@ -232,6 +232,16 @@ impl App {
         self.say("Arestas extrudadas — arraste o gizmo para posicionar a nova borda");
     }
 
+    /// Extruda e já deixa a ferramenta Escalar pronta para ajustar a ponta.
+    pub fn extrude_and_scale(&mut self) {
+        let before = self.sel.faces.len() + self.sel.edges.len();
+        self.extrude();
+        if before > 0 && self.tool == Tool::Move {
+            self.tool = Tool::Scale;
+            self.say("Extrudido — arraste o gizmo de escala para afinar ou alargar a ponta");
+        }
+    }
+
     pub fn extrude(&mut self) {
         if self.sel_mode == SelMode::Edge && !self.sel.edges.is_empty() {
             return self.extrude_edges();
@@ -248,6 +258,32 @@ impl App {
             let mesh = &mut self.doc.objects[o].mesh;
             let n = fs.iter().map(|f| mesh.face_normal(*f)).sum::<Vec3>().normalize_or_zero();
             let (tops, sides) = mesh.extrude(&fs, n * self.extrude_dist);
+            // Escala da ponta: afina (< 1) ou alarga (> 1) a face nova em volta do centro dela.
+            let s = self.extrude_scale;
+            if (s - 1.0).abs() > 1e-4 {
+                let mut top_verts = BTreeSet::new();
+                for &f in &tops {
+                    top_verts.extend(mesh.faces[f].v.iter().copied());
+                }
+                let c = top_verts.iter().map(|v| mesh.verts[*v as usize]).sum::<Vec3>() / top_verts.len().max(1) as f32;
+                // Escala só no plano da face: a altura da extrusão não muda.
+                let scale = |p: Vec3| {
+                    let d = p - c;
+                    let along = n * d.dot(n);
+                    c + along + (d - along) * s
+                };
+                let mut per = BTreeMap::new();
+                per.insert(o, top_verts.clone());
+                let locks = if self.lock_texel { self.doc.lock_faces(&per) } else { Vec::new() };
+                let mesh = &mut self.doc.objects[o].mesh;
+                for v in &top_verts {
+                    mesh.verts[*v as usize] = scale(mesh.verts[*v as usize]);
+                }
+                if !locks.is_empty() {
+                    self.doc.apply_locks(&locks);
+                    self.doc.finalize_locks(&locks);
+                }
+            }
             let side_list: Vec<(usize, usize)> = sides.into_iter().map(|f| (o, f)).collect();
             self.doc.auto_uv(&side_list, color);
             self.sel.faces.extend(tops.into_iter().map(|f| (o, f)));

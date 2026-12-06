@@ -179,6 +179,8 @@ pub struct App {
     pub prim_size: Vec3,
     pub prim_sides: u32,
     pub extrude_dist: f32,
+    /// Escala aplicada à ponta da extrusão (1 = reta, < 1 afina, > 1 alarga).
+    pub extrude_scale: f32,
     pub inset_amount: f32,
     pub weld_dist: f32,
     pub join_clean: bool,
@@ -274,6 +276,7 @@ impl App {
             prim_size: Vec3::ONE,
             prim_sides: 8,
             extrude_dist: 0.5,
+            extrude_scale: 1.0,
             inset_amount: 0.25,
             weld_dist: 0.01,
             join_clean: true,
@@ -511,7 +514,11 @@ impl App {
             } else if hit(Key::A) {
                 self.select_all();
             } else if hit(Key::E) {
-                self.extrude();
+                if shift {
+                    self.extrude_and_scale();
+                } else {
+                    self.extrude();
+                }
             } else if hit(Key::J) {
                 self.join_objects();
             } else if hit(Key::F) {
@@ -752,6 +759,9 @@ impl App {
                 ui.menu_button("Malha", |ui| {
                     if menu_item(ui, "Extrudir faces", "Ctrl+E") {
                         self.extrude();
+                    }
+                    if menu_item(ui, "Extrudir e escalar", "Ctrl+Shift+E") {
+                        self.extrude_and_scale();
                     }
                     if menu_item(ui, "Inset (face interna)", "") {
                         self.inset();
@@ -1048,6 +1058,14 @@ impl App {
                 ui.label("Inset");
                 ui.add(egui::DragValue::new(&mut self.inset_amount).speed(0.01).range(0.05..=0.95));
             });
+            ui.horizontal(|ui| {
+                ui.label("Escala da ponta");
+                ui.add(egui::DragValue::new(&mut self.extrude_scale).speed(0.01).range(0.0..=8.0).suffix("×"))
+                    .on_hover_text("1× = extrusão reta · menor que 1 afina a ponta (como um tronco de pirâmide) · maior que 1 alarga");
+                if ui.small_button("Extrudir + escalar").on_hover_text("Extruda e já abre o gizmo de escala para ajustar a ponta arrastando (Ctrl+Shift+E)").clicked() {
+                    self.extrude_and_scale();
+                }
+            });
         });
         ui.scope(|ui| {
             ui.strong("Junções");
@@ -1301,11 +1319,11 @@ impl App {
         let mut open = self.show_help;
         egui::Window::new("Atalhos e dicas").open(&mut open).resizable(false).collapsible(false).default_width(620.0).show(ctx, |ui| {
             let rows = [
-                ("Câmera", "W A S D: voar · Q / E: descer / subir · Shift: devagar · botão direito: olhar em volta · Alt+direito: orbitar · meio ou Shift+direito: arrastar a vista · roda: zoom · F: focar na seleção"),
+                ("Câmera", "W A S D: voar · Q / E: descer / subir · Shift: devagar · botão direito + roda: velocidade do voo · botão direito: olhar em volta · Alt+direito: orbitar · meio ou Shift+direito: arrastar a vista · roda: zoom · F: focar na seleção"),
                 ("Ferramentas", "C selecionar · G mover · R girar · L escalar (ou Ctrl+1 a 4, como no Roblox Studio) · B pincel · O borracha · K balde · I conta-gotas · T tile · U tile na face"),
                 ("Seleção", "1 objeto · 2 face · 3 aresta · 4 vértice · Shift soma · arrastar = caixa · Ctrl+A tudo · Esc limpa"),
                 ("Mover", "Setas: um passo de grade · PgUp/PgDn: sobe/desce · Ctrl+R gira 90° · Ctrl+T tomba 90° · Ctrl+D duplica"),
-                ("Malha", "Ctrl+E extrudir · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar"),
+                ("Malha", "Ctrl+E extrudir · Ctrl+Shift+E extrudir e escalar · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar"),
                 ("Pintura", "Shift+clique: linha reta desde o último pixel · Alt+clique captura cor · X troca as cores · [ ] tamanho · , e . tom mais escuro / mais claro · Espelho X/Y/Z no painel"),
                 ("Tiles", "Arraste na textura para escolher o tile · clique no plano para colocar · Z gira · V espelha · Tab eixo · PgUp/PgDn move o plano"),
                 ("Geral", "Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Ctrl+S salvar · Ctrl+O abrir · Ctrl+N novo"),
@@ -1445,6 +1463,7 @@ impl App {
                 }
                 "op" => match arg {
                     "extrude" => self.extrude(),
+                    "extrudescale" => self.extrude_and_scale(),
                     "redo" => self.redo(),
                     "weld" => self.weld(),
                     "makeface" => self.make_face(),
@@ -1495,6 +1514,7 @@ impl App {
                 }
                 "help" => self.show_help = true,
                 "lock" => self.lock_texel = arg != "0",
+                "escale" => self.extrude_scale = arg.parse().unwrap_or(1.0),
                 "sym" => self.symmetry = ["x", "y", "z"].iter().position(|a| *a == arg),
                 "scale" => {
                     let v: Vec<f32> = arg.split('/').filter_map(|x| x.parse().ok()).collect();

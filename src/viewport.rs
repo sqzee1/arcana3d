@@ -39,7 +39,7 @@ impl App {
         if rect.width() < 8.0 || rect.height() < 8.0 {
             return;
         }
-        let (pointer, mods, scroll, pinch, pressed, down, released, origin) = ui.input(|i| {
+        let (pointer, mods, scroll, pinch, pressed, down, released, origin, rmb) = ui.input(|i| {
             (
                 i.pointer.hover_pos(),
                 i.modifiers,
@@ -49,6 +49,7 @@ impl App {
                 i.pointer.primary_down(),
                 i.pointer.primary_released(),
                 i.pointer.press_origin(),
+                i.pointer.secondary_down(),
             )
         });
 
@@ -66,8 +67,12 @@ impl App {
             let d = resp.drag_delta();
             self.cam.pan(d.x, d.y, rect.height());
         }
-        if resp.hovered() {
-            if scroll != 0.0 {
+        if resp.hovered() || resp.is_pointer_button_down_on() {
+            if scroll != 0.0 && rmb {
+                // Botão direito segurado + roda: muda a velocidade do voo (WASD).
+                self.fly_speed = (self.fly_speed * (scroll * 0.004).exp()).clamp(0.5, 60.0);
+                self.status = format!("Velocidade da câmera: {:.1}", self.fly_speed);
+            } else if scroll != 0.0 {
                 self.cam.zoom((-scroll * 0.0025).exp());
             }
             if pinch != 1.0 {

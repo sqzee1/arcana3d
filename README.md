@@ -28,7 +28,7 @@ atalho `.desktop` em `~/.local/share`):
   (menu *Adicionar*, com tamanho e número de lados).
 - **Edição de malha**: selecionar por objeto, face, aresta ou vértice; mover,
   girar e escalar com gizmo e encaixe na grade; extrudir faces e arestas, inset,
-  subdividir, triangular, dividir aresta, conectar vértices, criar face,
+  subdividir, triangular, extrudir com escala na ponta (afinar ou alargar), dividir aresta, conectar vértices, criar face,
   mesclar vértices, inverter normais, espelhar, separar e duplicar.
 - **Junções**: *Unir objetos* funde de verdade os sólidos que se tocam ou se
   atravessam (o que ficou por dentro some), solda as emendas, funde as faces
@@ -57,11 +57,11 @@ atalho `.desktop` em `~/.local/share`):
 
 | Grupo | Teclas |
 | --- | --- |
-| Câmera | W A S D voa · Q / E desce / sobe · Shift devagar · botão direito olha em volta · Alt+direito orbita · meio (ou Shift+direito) arrasta a vista · roda dá zoom · F foca na seleção |
+| Câmera | W A S D voa · Q / E desce / sobe · Shift devagar · botão direito olha em volta (e com a roda muda a velocidade) · Alt+direito orbita · meio (ou Shift+direito) arrasta a vista · roda dá zoom · F foca na seleção |
 | Ferramentas | C selecionar · G mover · R girar · L escalar (ou Ctrl+1 a 4, como no Roblox Studio) · B pincel · O borracha · K balde · I conta-gotas · T tile · U tile na face |
 | Seleção | 1 objeto · 2 face · 3 aresta · 4 vértice · Shift soma · arrastar = caixa · Ctrl+A tudo · Esc limpa |
 | Mover | setas: um passo de grade · PgUp/PgDn sobe/desce · Ctrl+R gira 90° · Ctrl+T tomba 90° · Ctrl+D duplica |
-| Malha | Ctrl+E extrudir · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar |
+| Malha | Ctrl+E extrudir · Ctrl+Shift+E extrudir e escalar · Ctrl+F criar face · M mesclar · J conectar · N inverter · P separar · Ctrl+J unir · Ctrl+M otimizar · Del apagar |
 | Pintura | Shift+clique linha reta · Alt+clique captura a cor · X troca as cores · [ ] tamanho do pincel · , e . tom mais escuro / mais claro |
 | Tiles | Z gira · V espelha · Tab troca o eixo do plano · PgUp/PgDn move o plano · Alt+clique leva o plano à face · Ctrl+clique apaga |
 | Geral | Ctrl+Z desfazer · Ctrl+Shift+Z refazer · Ctrl+S salvar · Ctrl+O abrir · Ctrl+N novo |
