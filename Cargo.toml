@@ -2,7 +2,7 @@
 name = "arcana3d"
 version = "0.1.0"
 edition = "2021"
-description = "Editor 3D low-poly com pintura em pixel art"
+description = "Low-poly 3D editor with pixel-art painting"
 
 [dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
